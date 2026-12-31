@@ -1,0 +1,119 @@
+# Zoetelief, Douven, Ingen Housz 1996, 10.1002/pen.10585, Fig. 6 (PS, specimen A). Read from the figure at 400 dpi; reading error about 0.3 MPa and 0.1 s.
+# P1: curve, the measured gate pressure that the authors prescribe. P3 (x = 41 mm), P4 (x = 110 mm): measured points, one per second.
+# P3 authors, P4 authors: their calculated curves in the same figure, traced from the image (about 0.5 MPa; the P4 curve reaches zero at 11.5 s).
+sensor,time_s,pressure_MPa
+P1,1.34,53.0
+P1,2.07,53.8
+P1,3.09,54.8
+P1,4.47,56.1
+P1,5.93,56.8
+P1,7.38,57.5
+P1,8.20,57.5
+P1,9.19,58.0
+P1,10.36,57.5
+P1,11.33,57.6
+P1,12.41,56.5
+P1,13.51,55.9
+P1,14.54,54.8
+P1,15.03,54.4
+P1,15.56,53.3
+P1,15.91,53.1
+P1,16.20,51.8
+P1,16.40,48.4
+P1,16.58,39.9
+P1,16.75,32.5
+P1,16.93,31.4
+P1,17.19,33.6
+P1,17.34,34.4
+P1,17.60,33.6
+P1,17.95,32.3
+P1,19.06,31.2
+P1,21.02,29.1
+P1,22.42,27.0
+P1,23.50,25.4
+P1,24.61,21.3
+P1,25.34,19.6
+P1,26.12,18.1
+P3,2,47.0
+P3,3,44.0
+P3,4,39.2
+P3,5,32.9
+P3,6,28.3
+P3,7,23.6
+P3,8,20.4
+P3,9,18.0
+P3,10,16.4
+P3,11,14.9
+P3,12,14.1
+P3,13,12.5
+P3,14,12.2
+P3,15,11.6
+P3,16,11.3
+P3,17,11.0
+P3,18,11.0
+P3,19,10.8
+P3,20,10.8
+P3,21,10.8
+P3,22,10.8
+P3,23,10.8
+P3,24,10.8
+P3,25,10.8
+P3,26,10.8
+P4,2,43.1
+P4,3,36.1
+P4,4,28.3
+P4,5,21.9
+P4,6,17.3
+P4,7,12.5
+P4,8,7.8
+P4,9,4.7
+P4,10,2.3
+P4,11,0.8
+P4,12,0.0
+P4,13,0.0
+P4,14,0.0
+P4,15,0.0
+P4,16,0.0
+P4,17,0.0
+P4,18,0.0
+P4,19,0.0
+P4,20,0.0
+P4,21,0.0
+P4,22,0.0
+P4,23,0.0
+P4,24,0.0
+P4,25,0.0
+P4,26,0.0
+P3 authors,2,46.7
+P3 authors,3,44.3
+P3 authors,4,40.6
+P3 authors,5,36.0
+P3 authors,6,31.1
+P3 authors,7,26.8
+P3 authors,8,23.2
+P3 authors,9,20.8
+P3 authors,10,18.7
+P3 authors,11,17.0
+P3 authors,12,15.5
+P3 authors,13,14.2
+P3 authors,14,13.3
+P3 authors,15,12.4
+P3 authors,16,11.7
+P3 authors,17,11.3
+P3 authors,18,10.5
+P3 authors,20,9.9
+P3 authors,22,9.4
+P3 authors,24,9.0
+P3 authors,25.8,8.8
+P4 authors,2,40.5
+P4 authors,3,35.9
+P4 authors,4,29.7
+P4 authors,5,23.8
+P4 authors,6,18.1
+P4 authors,7,13.3
+P4 authors,8,9.1
+P4 authors,9,5.5
+P4 authors,10,2.9
+P4 authors,11,1.0
+P4 authors,11.5,0.0
+P4 authors,26,0.0

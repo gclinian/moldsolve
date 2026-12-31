@@ -1,0 +1,38 @@
+# Polystyrene for injection moulding. One grade throughout: Styron 678E, all rows from
+# Zoetelief, Douven, Ingen Housz, Polym. Eng. Sci. 36(14), 1886 (1996), 10.1002/pen.10585, Appendix B, pp. 1895-1896, read from page images.
+name: PS_Styron678E
+synthetic: false
+params:
+  # --- two-domain Tait, eq B.5-B.8. Eq B.8 is printed with T - Tg, Tg = Tg(0) + s p. Taken literally, the volume would jump by +0.9 % on
+  # solidifying at 50 MPa; with T - Tg(0) the two branches meet within 0.1 %. The second form is used: it is also the usual Tait equation. ---
+  b1L: {value: 9.72e-4, unit: m^3/kg,   source: "10.1002/pen.10585", locator: "Table 3", note: "a0, melt"}
+  b1S: {value: 9.72e-4, unit: m^3/kg,   source: "10.1002/pen.10585", locator: "Table 3", note: "a0, glass"}
+  b2L: {value: 5.44e-7, unit: m^3/kg/K, source: "10.1002/pen.10585", locator: "Table 3", note: "a1, melt"}
+  b2S: {value: 2.24e-7, unit: m^3/kg/K, source: "10.1002/pen.10585", locator: "Table 3", note: "a1, glass"}
+  B0L: {value: 2.53e8,  unit: Pa,       source: "10.1002/pen.10585", locator: "Table 3", note: "B0, melt; B = B0 exp(-B1 T) with T in Celsius. The paper does not say Celsius; in kelvin the melt would be 3 times too soft for polystyrene"}
+  B0S: {value: 3.53e8,  unit: Pa,       source: "10.1002/pen.10585", locator: "Table 3", note: "B0, glass; see B0L"}
+  B1L: {value: 4.08e-3, unit: 1/K,      source: "10.1002/pen.10585", locator: "Table 3", note: "melt"}
+  B1S: {value: 3.00e-3, unit: 1/K,      source: "10.1002/pen.10585", locator: "Table 3", note: "glass"}
+  b5:  {value: 373.0,   unit: K,        source: "10.1002/pen.10585", locator: "Table 3", note: "Tg(0)"}
+  b6:  {value: 5.1e-7,  unit: K/Pa,     source: "10.1002/pen.10585", locator: "Table 3", note: "s"}
+  C_tait: {value: 0.0894, unit: "-",    source: "10.1002/pen.10585", locator: "eq B.8", note: ""}
+  # --- 7-constant Cross model, eq B.1-B.4 (natural exponent) ---
+  cross_n:    {value: 0.2520,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_tau:  {value: 3.080e4, unit: Pa,   source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_H:    {value: 4.76e10, unit: Pa*s, source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_T0:   {value: 373.0,   unit: K,    source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_c1:   {value: 25.74,   unit: "-",  source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_c2:   {value: 61.06,   unit: K,    source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_s:    {value: 5.1e-7,  unit: K/Pa, source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  # --- thermal ---
+  k:       {value: 0.16,   unit: W/m/K,  source: "10.1002/pen.10585", locator: "p. 1895", note: "melt and solid"}
+  cp_melt: {value: 2289.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "above Tg"}
+  cp_glass: {value: 1785.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "below Tg"}
+  # --- time-temperature shift of the glassy spectrum, eq B.9-B.10 ---
+  WLF_C1: {value: 13.37,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 5", note: "base 10. Eq B.9 is printed without the minus sign"}
+  WLF_C2: {value: 51.06,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}
+  WLF_C3: {value: 0.6242, unit: 1/K,  source: "10.1002/pen.10585", locator: "Table 5", note: "natural exponent, for the glass. Its line and the WLF curve are tangent close to Tr"}
+  WLF_Tr: {value: 363.0,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}
+glass:              # relaxation spectrum of the glass at WLF_Tr, Table 4; the sum is the elastic modulus of 906 MPa quoted in the text
+  tau_s: [4.769e-8, 2.498e-6, 1.178e-4, 6.660e-3, 3.000e-1, 4.496]
+  G_Pa:  [6.919e7, 5.958e7, 1.203e8, 2.220e8, 3.433e8, 9.136e7]

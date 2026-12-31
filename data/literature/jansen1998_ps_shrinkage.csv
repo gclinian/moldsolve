@@ -1,0 +1,19 @@
+# Jansen, van Dijk, Husselman 1998, Polym. Eng. Sci. 38, 838, 10.1002/pen.10249, Fig. 3 (PS 678E): in-plane shrinkage over 50 mm around the middle of a 300 x 120 x 2.4 mm plate, two days after moulding.
+# Open copy: https://ris.utwente.nl/ws/files/6399822/Jansen98effect.pdf  Read from the figure at 500 dpi; reading error about 0.01 %. The authors give an error below 0.05 % for the measurement.
+# Table 2 lists the settings 5, 15, 30, 40 and 50 bar for PS (5.8 to 58 MPa after the factor 11.67), the figure has four points, the last at 70 MPa. The figure is used.
+# One condition is varied at a time. The others: packing 35 MPa (in front of the screw tip), screw 50 mm/s (melt front 341 mm/s), melt 230 C, mould 50 C.
+varied,value,length_percent,width_percent
+packing_MPa,5.8,0.65,0.68
+packing_MPa,35,0.574,0.646
+packing_MPa,58.3,0.313,0.313
+packing_MPa,70,0.276,0.271
+velocity_mm_s,20,0.639,0.639
+velocity_mm_s,50,0.569,0.642
+velocity_mm_s,100,0.508,0.565
+velocity_mm_s,150,0.514,0.63
+melt_C,190,0.607,0.643
+melt_C,230,0.568,0.638
+melt_C,260,0.507,0.594
+mould_C,35,0.596,0.668
+mould_C,50,0.566,0.638
+mould_C,65,0.497,0.497

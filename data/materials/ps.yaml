@@ -1,0 +1,25 @@
+# PS, Styron 615-APR (Dow). Page numbers are the printed ones.
+name: PS_Styron615
+synthetic: false
+prony: derived/ps_prony.yaml
+params:
+  E_glass:    {value: 2.3e9, unit: Pa, source: "10.1002/polb.1199", locator: "p.2256 text", note: "22 C"}
+  C_eps_glass: {value: 0.0162, unit: "-", source: "10.1002/polb.1199", locator: "p.2256 text", note: "22 C; the master curve at its shortest time gives 0.0085"}
+  C_sigma_glass: {value: 9.2e-12, unit: 1/Pa, source: "10.1002/polb.1199", locator: "p.2256 text", note: "22 C"}
+  C_sigma_melt: {value: -5.2e-9, unit: 1/Pa, source: "10.1002/polb.1199", locator: "p.2257-2258 text", note: ""}
+  nu_glass:   {value: 0.33, unit: "-", source: "10.1002/polb.1199", locator: "p.2257 text; also polb.10390 Table 2", note: "authors cite van Krevelen"}
+  K:          {value: 2.255e9, unit: Pa, source: derived, locator: null, note: "E_glass/(3(1-2nu)); no measured bulk modulus in the six papers"}
+  WLF_C1:     {value: 10.9, unit: "-", source: "10.1002/polb.1199", locator: "p.2257 text", note: "joint fit to E and C_eps; E-only fit is 10.6"}
+  WLF_C2:     {value: 61.8, unit: K, source: "10.1002/polb.1199", locator: "p.2257 text", note: "joint fit; E-only fit is 57.9. polb.10390 Table 2 lists the E-only pair, but its worked numbers on p.1861 need the joint pair"}
+  WLF_Tr:     {value: 370.15, unit: K, source: "10.1002/polb.1199", locator: "p.2257 text", note: "97 C"}
+  Tg:         {value: 367.15, unit: K, source: "10.1002/polb.1199", locator: "p.2256 text", note: "stated only as 'close to the Tg, that is, 94 C'"}
+  alpha_l:    {value: 2.1e-4, unit: 1/K, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: "linear; unit not printed, inferred from eq 1 and 5-7"}
+  alpha_g:    {value: 6.6e-5, unit: 1/K, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: "linear; see alpha_l"}
+  diffusivity: {value: 6.13e-8, unit: m^2/s, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: ""}
+  k:          {value: 0.122, unit: W/m/K, source: "Lin 2009 PhD, Univ. of Akron", locator: "Table 3.1 p.59", note: "same resin family. Cross-check: Wust Table IIIA-1 p.57 gives 0.128 at 100 C; polb.10390 worked numbers imply 0.130; pen.10585 p.1895 uses 0.16 (Styron 678E)"}
+  cp:         {value: 2050, unit: J/kg/K, source: "Lin 2009 PhD, Univ. of Akron", locator: "Table 3.1 p.59", note: "not used directly: rho*cp = k/diffusivity"}
+  T2:         {value: 313.0, unit: K, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: "Tg at infinitely slow cooling"}
+  tau_v:      {value: 0.04, unit: s, source: "10.1002/polb.10390", locator: "p.1855 text", note: "FITTED by the authors to all of their quench data, so not independent"}
+  half_thickness: {value: 1.0e-3, unit: m, source: "10.1002/polb.10390", locator: "p.1854 text", note: "plates 4x4x0.2 cm"}
+  h_water:    {value: 490, unit: W/m^2/K, source: "10.1002/polb.10390", locator: "p.1855 text", note: "FITTED: 10.1002/pen.23748 calls it the value that 'best fit the experimental results'"}
+  h_oil:      {value: 120, unit: W/m^2/K, source: "10.1002/polb.10390", locator: "p.1855 text", note: "silicone oil; origin not stated, probably fitted"}

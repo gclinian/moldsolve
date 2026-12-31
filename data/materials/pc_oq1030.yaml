@@ -1,0 +1,20 @@
+# Optical-grade PC, Lexan OQ1030 (GE). Page numbers are the printed ones.
+name: PC_OQ1030
+synthetic: false
+prony: derived/pc_oq1030_prony.yaml
+params:
+  nu_glass: {value: 0.41, unit: '-', source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: ''}
+  K: {value: 3330000000.0, unit: Pa, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: below Tg}
+  K_l: {value: 1670000000.0, unit: Pa, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: above Tg}
+  WLF_C1: {value: 15.33, unit: '-', source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: ''}
+  WLF_C2: {value: 60.53, unit: K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: ''}
+  WLF_Tr: {value: 416.85, unit: K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: equal to Tg}
+  Tg: {value: 416.85, unit: K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: 'DSC, 15 C/min'}
+  alpha_l: {value: 0.0002265, unit: 1/K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: linear}
+  alpha_g: {value: 8.53e-05, unit: 1/K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: linear}
+  diffusivity: {value: 7.31e-08, unit: m^2/s, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: ''}
+  k: {value: 0.234, unit: W/m/K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: Table 3.1 p.59 gives 0.260}
+  T2: {value: 356.32, unit: K, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: = Tr - C2}
+  tau_v: {value: 0.05, unit: s, source: 'Lin 2009 PhD, Univ. of Akron', locator: Table 4.3 p.125, note: chosen by the author to match the quench data; not independent}
+  half_thickness: {value: 0.001, unit: m, source: 'Lin 2009 PhD, Univ. of Akron', locator: p.109 text, note: plates 40x40x2 mm}
+  h_water: {value: 490, unit: W/m^2/K, source: 'Lin 2009 PhD, Univ. of Akron', locator: p.123 text, note: taken over from Shyu}

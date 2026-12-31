@@ -1,0 +1,94 @@
+# Zoetelief, Douven, Ingen Housz 1996, 10.1002/pen.10585, Fig. 13 (ABS, specimen B). Read from the figure at 600 dpi and checked by an overlay; reading error about 0.2 MPa and 0.05 s.
+# P1 (6 mm from the entrance): curve, the measured pressure that the authors prescribe. P2 (50 mm), P3 (255 mm): measured points; those of P2 end at 17 s.
+# P2 authors, P3 authors: their calculated curves in the same figure (about 0.3 MPa); they reach zero at 17.3 s and 11.5 s. P1 drops to zero at 27.4 s: the mould opens.
+sensor,time_s,pressure_MPa
+P1,1.3,48.0
+P1,2,50.1
+P1,3.2,49.5
+P1,4.2,48.3
+P1,5.1,47.6
+P1,6.1,46.2
+P1,7,44.0
+P1,8.1,40.0
+P1,9,37.0
+P1,10,33.0
+P1,11,28.7
+P1,12.1,25.0
+P1,13,22.3
+P1,14,20.2
+P1,15,19.2
+P1,16,17.9
+P1,17,16.1
+P1,17.5,15.8
+P1,18.5,14.0
+P1,20,12.3
+P1,21,11.0
+P1,22,9.5
+P1,23,8.5
+P1,25,7.0
+P1,27.3,5.9
+P2,1.2,44.0
+P2,1.6,46.5
+P2,2,46.5
+P2,3,46.0
+P2,4,44.0
+P2,5,42.5
+P2,6,39.5
+P2,7,36.5
+P2,8,32.5
+P2,9,28.5
+P2,10,24.5
+P2,11,21.0
+P2,12,18.0
+P2,13,15.0
+P2,14,12.5
+P2,15,10.5
+P2,16,9.0
+P2,17,8.0
+P3,1.2,40.0
+P3,1.6,43.5
+P3,2,44.0
+P3,3,42.5
+P3,4,39.5
+P3,5,36.0
+P3,6,31.0
+P3,7,25.5
+P3,8,20.5
+P3,9,15.5
+P3,10,11.0
+P3,11,6.5
+P3,12,2.5
+P3,13,1.0
+P3,14,1.0
+P3,15,1.0
+P3,16,1.0
+P3,17,1.0
+P3,18,0.0
+P3,20,0.0
+P3,22,0.0
+P3,25,0.0
+P2 authors,2.5,47.4
+P2 authors,3.5,45.6
+P2 authors,4.5,42.9
+P2 authors,5.5,39.9
+P2 authors,6.5,35.9
+P2 authors,7.5,31.6
+P2 authors,8.5,27.0
+P2 authors,9.5,22.7
+P2 authors,10.5,18.6
+P2 authors,11.5,14.9
+P2 authors,12.5,11.5
+P2 authors,13.5,8.5
+P2 authors,14.5,5.9
+P2 authors,15.5,3.6
+P2 authors,16.5,1.6
+P3 authors,2.5,42.9
+P3 authors,3.5,39.3
+P3 authors,4.5,34.4
+P3 authors,5.5,28.9
+P3 authors,6.5,23.2
+P3 authors,7.5,17.9
+P3 authors,8.5,12.7
+P3 authors,9.5,8.1
+P3 authors,10.5,3.6
+P3 authors,11.1,1.2

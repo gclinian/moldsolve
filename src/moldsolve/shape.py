@@ -1,0 +1,172 @@
+"""Geometry from STL files: closed triangle surfaces to voxels. Lengths in metres.
+
+A cell belongs to the part if its centre lies inside the surface. The test counts the crossings of the vertical line through the centre with
+their direction (winding number), so a part may consist of several closed shells that overlap.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+
+from .flow3d import Spacing
+
+RECORD = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
+
+
+def read_stl(path, unit: float = 1e-3) -> np.ndarray:
+    """Triangles (n, 3, 3) from a binary or text STL file. unit: metres per unit of the file (STL files do not say; millimetres are usual)."""
+    data = Path(path).read_bytes()
+    n = int.from_bytes(data[80:84], "little") if len(data) >= 84 else -1
+    if len(data) == 84 + 50 * n:
+        t = np.frombuffer(data, RECORD, n, 84)["corners"].astype(float)
+    else:
+        rows = [line.split()[1:4] for line in data.decode("ascii", "replace").splitlines() if line.strip().lower().startswith("vertex")]
+        if not rows or len(rows) % 3:
+            raise ValueError(f"{path}: neither a binary nor a text STL file")
+        t = np.array(rows, float).reshape(-1, 3, 3)
+    if not len(t) or not np.isfinite(t).all():
+        raise ValueError(f"{path}: no triangles, or coordinates that are not numbers")
+    return t * unit
+
+
+def write_stl(path, triangles, unit: float = 1e-3) -> None:
+    out = np.zeros(len(triangles), RECORD)
+    out["corners"] = np.asarray(triangles) / unit
+    Path(path).write_bytes(b"\0" * 80 + len(out).to_bytes(4, "little") + out.tobytes())
+
+
+def box(lo, hi) -> np.ndarray:
+    """Closed surface of a box, triangles facing outwards."""
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    quads = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
+    p = np.array([[(lo, hi)[(i >> a) & 1][a] for a in range(3)] for i in range(8)])
+    return np.array([p[list(c)] for a, b, c_, d in quads for c in ((a, b, c_), (a, c_, d))])
+
+
+def revolve(profile, segments: int = 96) -> np.ndarray:
+    """Closed surface from a profile of (r, z) points around the z axis. It starts and ends on the axis (r = 0) and runs from bottom to top."""
+    r, z = np.asarray(profile, float).T
+    a = np.arange(segments + 1) % segments * 2 * np.pi / segments
+    p = np.stack([r[:, None] * np.cos(a), r[:, None] * np.sin(a), np.repeat(z[:, None], segments + 1, 1)], -1)
+    q = [p[:-1, :-1], p[:-1, 1:], p[1:, 1:], p[1:, :-1]]
+    t = np.concatenate([np.stack([q[0], q[1], q[2]], -2).reshape(-1, 3, 3), np.stack([q[0], q[2], q[3]], -2).reshape(-1, 3, 3)])
+    return t[np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) > 0]
+
+
+def volume(triangles) -> float:
+    """Enclosed volume. Overlaps of several shells count twice."""
+    return float(np.einsum("ij,ij->i", triangles[:, 0], np.cross(triangles[:, 1], triangles[:, 2])).sum() / 6)
+
+
+def _side(a, b, px, py):
+    """On which side of the line a-b a point lies. Both triangles at an edge get exactly the same answer, also for a point on the edge:
+    the ends are put in a fixed order first, so that rounding errors agree. That keeps closed surfaces closed."""
+    swap = (a[:, 0] > b[:, 0]) | ((a[:, 0] == b[:, 0]) & (a[:, 1] > b[:, 1]))
+    p, q = np.where(swap[:, None], b, a), np.where(swap[:, None], a, b)
+    return ((q[:, 0] - p[:, 0]) * (py - p[:, 1]) - (q[:, 1] - p[:, 1]) * (px - p[:, 0]) >= 0) != swap
+
+
+def _crossings(t, x, y, z, chunk=2_000_000):
+    """For uniform centres x, y, z: number of surface crossings below every centre, +1 where the line enters the solid and -1 where it leaves."""
+    hx, hy = x[1] - x[0] if len(x) > 1 else 1.0, y[1] - y[0] if len(y) > 1 else 1.0
+    lo, hi = t.min(1), t.max(1)
+    i0, i1 = (np.clip(f((v[:, 0] - x[0]) / hx), 0, len(x) - s).astype(int) for f, v, s in ((np.ceil, lo, 0), (np.floor, hi, 1)))
+    j0, j1 = (np.clip(f((v[:, 1] - y[0]) / hy), 0, len(y) - s).astype(int) for f, v, s in ((np.ceil, lo, 0), (np.floor, hi, 1)))
+    # one cell more on every side: ceil and floor round
+    i0, i1, j0, j1 = np.maximum(i0 - 1, 0), np.minimum(i1 + 1, len(x) - 1), np.maximum(j0 - 1, 0), np.minimum(j1 + 1, len(y) - 1)
+    ni, nj = np.maximum(i1 - i0 + 1, 0), np.maximum(j1 - j0 + 1, 0)
+    count = np.zeros((len(x), len(y), len(z) + 1), np.int32)
+    ends, start = np.cumsum(ni * nj), 0
+    while start < len(t):
+        stop = max(start + 1, int(np.searchsorted(ends, (ends[start - 1] if start else 0) + chunk, "right")))
+        n = (ni * nj)[start:stop]
+        k = np.repeat(np.arange(start, stop), n)
+        local = np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)
+        i, j = i0[k] + local // np.maximum(nj[k], 1), j0[k] + local % np.maximum(nj[k], 1)
+        px, py, (a, b, c) = x[i], y[j], t[k].swapaxes(0, 1)
+        s = np.stack([_side(a, b, px, py), _side(b, c, px, py), _side(c, a, px, py)])
+        up, down = s.all(0), ~s.any(0)
+        hit = up | down
+        i, j, k, sign = i[hit], j[hit], k[hit], np.where(up[hit], -1, 1)          # outer normal upwards: the line leaves the solid
+        a, u, v = t[k, 0], t[k, 1] - t[k, 0], t[k, 2] - t[k, 0]
+        nz = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+        nx, ny = u[:, 1] * v[:, 2] - u[:, 2] * v[:, 1], u[:, 2] * v[:, 0] - u[:, 0] * v[:, 2]
+        height = a[:, 2] - (nx * (x[i] - a[:, 0]) + ny * (y[j] - a[:, 1])) / np.where(nz == 0, 1.0, nz)
+        height = np.clip(height, t[k, :, 2].min(1), t[k, :, 2].max(1))
+        np.add.at(count, (i, j, np.searchsorted(z, height)), sign)
+        start = stop
+    return count
+
+
+def winding(triangles, x, y, z) -> np.ndarray:
+    """How many shells enclose each point of the uniform grid x, y, z: 0 is outside, 2 or more where shells overlap."""
+    step = min((v[1] - v[0] for v in (x, y) if len(v) > 1), default=np.ptp(triangles[..., :2]))
+    for shift in (0.0, 1e-6, -1.7e-6):                          # a line that runs along a vertical wall can be lost to rounding: move it a little
+        n = _crossings(triangles, x + shift * step, y + 0.7 * shift * step, z)
+        if not n.sum(-1).any():
+            return np.abs(np.cumsum(n, -1)[..., :-1])
+    raise ValueError(f"the surface is not closed, or its triangles do not all face outwards: {(n.sum(-1) != 0).mean():.1%} of the vertical lines enter the part without leaving it")
+
+
+class Voxels(NamedTuple):
+    part: np.ndarray        # bool
+    g: Spacing
+    origin: np.ndarray      # m, low corner of cell (0, 0, 0)
+    fit: float              # volume of the voxels / volume of the surface, both for the modelled fraction; nan if shells overlap
+
+    def centres(self):
+        return [self.origin[a] + (np.arange(n) + 0.5) * self.g[a] for a, n in enumerate(self.part.shape)]
+
+    def select(self, *, box=None, sphere=None):
+        """Cells of the grid whose centre lies in a box ((x, y, z) low, (x, y, z) high) or a sphere (centre, radius)."""
+        X = np.meshgrid(*self.centres(), indexing="ij", sparse=True)
+        if box is not None:
+            return np.logical_and.reduce(np.broadcast_arrays(*[(c >= lo) & (c <= hi) for c, lo, hi in zip(X, *box)]))
+        return sum((c - m) ** 2 for c, m in zip(X, sphere[0])) <= sphere[1] ** 2
+
+
+def voxelise(triangles, cell, symmetry: dict | None = None) -> Voxels:
+    """cell: largest cell size, one value or one per axis. The cells are adjusted so that they end exactly on the bounding box.
+    symmetry: {axis: position}, e.g. {1: 0.0}: only the part above y = 0 is modelled, and the plane is a symmetry plane."""
+    t, symmetry = np.asarray(triangles, float), symmetry or {}
+    lo, hi = t.min((0, 1)), t.max((0, 1))
+    for ax, at in symmetry.items():
+        if not lo[ax] < at < hi[ax]:
+            raise ValueError(f"the symmetry plane {'xyz'[ax]} = {at:g} m does not cut the part ({lo[ax]:g} to {hi[ax]:g} m)")
+        lo[ax] = at
+    n = np.maximum(np.ceil((hi - lo) / np.broadcast_to(cell, 3) - 1e-6).astype(int), 1)
+    h = (hi - lo) / n
+    x = [lo[a] + (np.arange(n[a]) + 0.5) * h[a] for a in range(3)]
+    count = winding(t, *x)
+    part = count > 0
+    for ax, at in symmetry.items():
+        m = [2 * at - v[::-1] if a == ax else v for a, v in enumerate(x)]
+        differ = (np.flip(winding(t, *m) > 0, ax) != part).sum() / max(part.sum(), 1)
+        if differ > 0.02:
+            raise ValueError(f"the part is not symmetric about {'xyz'[ax]} = {at:g} m: {differ:.0%} of the cells differ")
+    if not part.any():
+        raise ValueError("no cell centre lies inside the part: the cells are too large, or the unit of the STL file is wrong")
+    g = Spacing(*(float(v) for v in h), tuple(side == 0 and ax in symmetry for ax in range(3) for side in range(2)))
+    whole = abs(volume(t)) / 2 ** len(symmetry)
+    return Voxels(part, g, lo, float("nan") if count.max() > 1 else float(part.sum() * g.vol / whole))
+
+
+def cells_across(part, g: Spacing) -> np.ndarray:
+    """Number of cells through the wall at every cell of the part: the shortest of its three straight runs. Mirrored across symmetry planes."""
+    best = np.full(part.shape, np.iinfo(np.int32).max, np.int32)
+    for ax in range(3):
+        p = np.moveaxis(part, ax, 0).astype(np.int32)
+        up, down = p.copy(), p.copy()
+        for i in range(1, len(p)):
+            up[i] = (up[i - 1] + 1) * p[i]
+        for i in range(len(p) - 2, -1, -1):
+            down[i] = (down[i + 1] + 1) * p[i]
+        run = up + down - 1
+        k = np.arange(len(p)).reshape(-1, *(1,) * (p.ndim - 1))
+        for touches, side in ((up == k + 1, 2 * ax), (down == len(p) - k, 2 * ax + 1)):
+            if g.sym[side]:
+                run = np.where(touches, 2 * run, run)
+        best = np.minimum(best, np.moveaxis(run, 0, ax))
+    return np.where(part, best, 0)

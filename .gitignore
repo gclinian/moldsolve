@@ -1,0 +1,12 @@
+.venv*/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+*.npz
+*.tmp
+*.pdf
+examples/**/results/
+examples/**/*.stl
+validation/**/nowarp_*

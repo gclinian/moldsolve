@@ -1,0 +1,12 @@
+# Mould steel. All values read in the supplier's PDF on 2026-12-31.
+name: Uddeholm Stavax ESR (AISI 420 modified), hardened to 50 HRC
+synthetic: false
+source: "https://uddeholm.com/app/uploads/sites/247/2024/09/Tech-Uddeholm-Stavax-ESR-EN.pdf, section Physical data"
+table:
+  T_C:     [20, 200, 400]
+  density: {values: [7800, 7750, 7700], unit: kg/m^3}
+  k:       {values: [16, 20, 24], unit: W/m/K, note: "footnote of the supplier: very difficult to measure, scatter up to +-15 %"}
+  cp:      {values: [460, null, null], unit: J/kg/K, note: "given at 20 C only; used at every temperature"}
+params:
+  E:       {value: 2.0e11, unit: Pa, source: "same table", locator: "20 C", note: "1.9e11 at 200 C"}
+  alpha:   {value: 1.10e-5, unit: 1/K, source: "same table", locator: "20 to 200 C", note: "not used yet: the mould is rigid"}

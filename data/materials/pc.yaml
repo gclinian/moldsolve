@@ -1,0 +1,24 @@
+# PC, Lexan 141-111 (GE), general purpose. Page numbers are the printed ones.
+name: PC_Lexan141
+synthetic: false
+prony: derived/pc_prony.yaml
+params:
+  E_glass:    {value: 1.82e9, unit: Pa, source: "10.1002/polb.1199", locator: "p.2258 text", note: "22 C"}
+  C_eps_glass: {value: 0.106, unit: "-", source: "10.1002/polb.1199", locator: "p.2258 text", note: "22 C"}
+  C_sigma_glass: {value: 8.2e-11, unit: 1/Pa, source: "10.1002/polb.1199", locator: "p.2258 text", note: "22 C"}
+  C_sigma_melt: {value: 5.6e-9, unit: 1/Pa, source: "10.1002/polb.1199", locator: "p.2259 text", note: ""}
+  nu_glass:   {value: 0.41, unit: "-", source: "10.1002/polb.1199", locator: "p.2258 text; also polb.10390 Table 2", note: "authors cite van Krevelen"}
+  K:          {value: 3.37e9, unit: Pa, source: derived, locator: null, note: "E_glass/(3(1-2nu)); Lin 2009 Table 4.3 gives 3.33e9 below Tg for other PC grades"}
+  WLF_C1:     {value: 8.82, unit: "-", source: "10.1002/polb.1199", locator: "p.2259 text; polb.10390 Table 2", note: "joint fit; E-only fit is 8.42"}
+  WLF_C2:     {value: 40.2, unit: K, source: "10.1002/polb.1199", locator: "p.2259 text; polb.10390 Table 2", note: "joint fit; E-only fit is 38.1"}
+  WLF_Tr:     {value: 420.65, unit: K, source: "10.1002/polb.1199", locator: "p.2259 text", note: "147.5 C"}
+  Tg:         {value: 422.95, unit: K, source: "Lin 2009 PhD, Univ. of Akron", locator: "p.126 text", note: "149.8 C, DSC"}
+  alpha_l:    {value: 2.0e-4, unit: 1/K, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: "linear; printed as 0.0002, one significant digit"}
+  alpha_g:    {value: 6.7e-5, unit: 1/K, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: "linear"}
+  diffusivity: {value: 7.31e-8, unit: m^2/s, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: ""}
+  k:          {value: 0.234, unit: W/m/K, source: "Lin 2009 PhD, Univ. of Akron", locator: "Table 4.3 p.125", note: "Table 3.1 p.59 of the same thesis gives 0.260 from the same reference"}
+  T2:         {value: 380.0, unit: K, source: "10.1002/polb.10390", locator: "Table 2 p.1854", note: ""}
+  tau_v:      {value: 0.3, unit: s, source: "10.1002/polb.10390", locator: "p.1863 text", note: "FITTED by the authors to their quench data; they state no single value works overall"}
+  half_thickness: {value: 1.0e-3, unit: m, source: "10.1002/polb.10390", locator: "p.1854 text", note: ""}
+  h_water:    {value: 490, unit: W/m^2/K, source: "10.1002/polb.10390", locator: "p.1863 text", note: "see ps.yaml"}
+  h_oil:      {value: 120, unit: W/m^2/K, source: "10.1002/polb.10390", locator: "p.1863 text", note: "see ps.yaml"}

@@ -1,0 +1,27 @@
+# The tray of case.yaml in a steel mould with cooling channels: the wall temperature is computed instead of given.
+# Run:  python examples/tray/make_stl.py && python -m moldsolve examples/tray/cooled.yaml
+# Made-up part, mould and process, to show the workflow. Lengths in mm, temperatures in C, pressures in MPa.
+name: tray_cooled
+stl: tray.stl
+cell_mm: 1.0                    # or [x, y, z]. Coarse, for a first look (a few minutes on 4 cores); 8 cells across the 2 mm walls need 0.25
+symmetry_mm: {y: 0.0}           # model only y > 0
+gate: {box: [[-6, -8, 0], [-5.4, 8, 2]]}        # the melt enters here; also `centre` and `radius`
+cut_off: {box: [[-6, -8, 0], [0, 8, 2]]}        # cut away before the part warps
+material: ../../data/materials/ps_678e.yaml
+melt_C: 220
+cooling:                        # instead of wall_C
+  block_mm: [[-36, 0, -34], [90, 45, 46]]       # corners of the mould; it ends at the symmetry plane
+  steel: ../../data/materials/steel_stavax.yaml
+  coolant: ../../data/materials/water.yaml
+  channels:                     # straight, through the whole mould; at_mm: the two other coordinates, one pair or several
+    - {along: y, at_mm: [[6, -14], [30, -14], [54, -14]], diameter_mm: 8, coolant_C: 40, flow_l_min: 8}
+    - {along: y, at_mm: [[6, 26], [30, 26], [54, 26]], diameter_mm: 8, coolant_C: 40, flow_l_min: 8}     # or h_film in W/m^2/K
+  open_s: 5                     # from ejection to the next injection
+  h_air: 10                     # W/m^2/K, outside of the mould; air_C: 23
+  largest_cell_mm: 2
+h_wall: 3000                    # W/m^2/K, between plastic and steel
+fill_time_s: 1.0                # or flow_cm3_s
+pack_MPa: [[0, 40], [8, 40], [8.1, 0]]          # [seconds after filling, pressure at the gate]
+eject_s: 25                     # after the start of injection
+room_C: 23
+output: results

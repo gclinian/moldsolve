@@ -1,0 +1,46 @@
+# PMMA. Two DIFFERENT grades are kept apart; do not mix them without saying so.
+# None of the papers at hand gives a PMMA material parameter.
+# "second-hand": copied from a list that quotes the paper, not checked against the paper itself (the publisher's page refused automated access on 2026-12-30).
+name: PMMA
+synthetic: false
+params:
+  # --- Plexiglas V825, two-domain Tait ---
+  b1L: {value: 0.85982e-3,  unit: m^3/kg,   source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b1S: {value: 0.860702e-3, unit: m^3/kg,   source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b2L: {value: 5.697e-7,    unit: m^3/kg/K, source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b2S: {value: 1.995e-7,    unit: m^3/kg/K, source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b3L: {value: 2.09e8,      unit: Pa,       source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b3S: {value: 2.73e8,      unit: Pa,       source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b4L: {value: 4.9083e-3,   unit: 1/K,      source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b4S: {value: 3.394e-3,    unit: 1/K,      source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b5:  {value: 383.0,       unit: K,        source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  b6:  {value: 2.0e-7,      unit: K/Pa,     source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  C_tait: {value: 0.0894,   unit: "-",      source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "second-hand"}
+  # --- Plexiglas V825, Cross viscosity, eta0 = B exp(Tb / T) ---
+  cross_n:   {value: 0.21,    unit: "-",  source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  cross_tau: {value: 1.48e5,  unit: Pa,   source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  cross_B:   {value: 1.0e-17, unit: Pa*s, source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  cross_Tb:  {value: 24294.0, unit: K,    source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}
+  # --- Plexiglas 8N, supplier data as tabulated by Torres-Alba et al., checked in the PDF ---
+  density:     {value: 1172.5,   unit: kg/m^3, source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N"}
+  cp:          {value: 1555.0,   unit: J/kg/K, source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N; single value, temperature not stated"}
+  diffusivity: {value: 8.913e-8, unit: m^2/s,  source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N"}
+  k:           {value: 0.1625,   unit: W/m/K,  source: derived, locator: null, note: "8N; diffusivity * density * cp from the three rows above"}
+  E_glass:     {value: 3.3e9,    unit: Pa,     source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N"}
+  nu_glass:    {value: 0.38,     unit: "-",    source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N"}
+  alpha_g:     {value: 8.0e-5,   unit: 1/K,    source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N; linear"}
+  K_from_E_nu: {value: 4.58e9,   unit: Pa,     source: derived, locator: null, note: "8N; E/(3(1-2nu)). Tait b3S/C of V825 gives 3.05e9 at 383 K: the two disagree by 50 %"}
+  n_ref:       {value: 1.49,     unit: "-",    source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N; a second-hand list quotes 1.489 from PMC7388655"}
+  C_sigma_glass: {value: -4.6e-12, unit: 1/Pa, source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N; printed -4.6e-13 cm2/dyne, thermally induced. The paper does not define the sign"}
+  C_sigma_glass_magnitude: {value: 5.14e-12, unit: 1/Pa, source: "sciencedirect S2095034916300125", locator: null, note: "second-hand; magnitude only"}
+  C_sigma_flow: {value: -6.0e-10, unit: 1/Pa,  source: "arXiv:2507.17723", locator: "Table 2, PDF p.9", note: "8N; printed -6.0e-11 cm2/dyne. Lin 2009 p.36 says PMMA is POSITIVE in the melt, so the sign convention is unresolved"}
+  Tg:          {value: 374.15,   unit: K,      source: "PMC7388655", locator: null, note: "101 C; second-hand"}
+  alpha_l:     {value: null, unit: 1/K, source: null, locator: null, note: "missing as a measured linear value; Tait b2L/(3 b1L) of V825 would give 2.21e-4"}
+  # --- not found anywhere so far ---
+  G_t:         {value: null, unit: Pa,  source: null, locator: null, note: "missing: relaxation modulus master curve"}
+  WLF_C1:      {value: null, unit: "-", source: null, locator: null, note: "missing"}
+  WLF_C2:      {value: null, unit: K,   source: null, locator: null, note: "missing"}
+  WLF_Tr:      {value: null, unit: K,   source: null, locator: null, note: "missing"}
+  C_eps_t:     {value: null, unit: "-", source: null, locator: null, note: "missing: strain-optical master curve"}
+  T2:          {value: null, unit: K,   source: null, locator: null, note: "missing"}
+  tau_v:       {value: null, unit: s,   source: null, locator: null, note: "missing"}

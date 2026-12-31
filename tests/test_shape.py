@@ -1,0 +1,177 @@
+"""STL files to voxels, and one complete run from a case file."""
+import json
+
+import numpy as np
+import pytest
+import yaml
+
+from moldsolve.flow3d import Spacing
+from moldsolve.shape import box, cells_across, read_stl, revolve, volume, voxelise, winding, write_stl
+
+
+def turn(t, degrees, axis=2):
+    c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    R = np.eye(3)
+    i, j = [(1, 2), (2, 0), (0, 1)][axis]
+    R[i, i], R[i, j], R[j, i], R[j, j] = c, -s, s, c
+    return t @ R.T
+
+
+def test_files(tmp_path):
+    t = box((0, 0, 0), (3e-3, 2e-3, 1e-3))
+    assert volume(t) == pytest.approx(6e-9)
+    write_stl(tmp_path / "a.stl", t)
+    assert np.allclose(read_stl(tmp_path / "a.stl"), t, atol=1e-10)
+    text = "solid x\n" + "".join("facet normal 0 0 0\n outer loop\n" + "".join(f"  vertex {p[0]:.6e} {p[1]:.6e} {p[2]:.6e}\n" for p in f * 1e3) + " endloop\nendfacet\n" for f in t) + "endsolid x\n"
+    (tmp_path / "b.stl").write_text(text)
+    assert np.allclose(read_stl(tmp_path / "b.stl"), t, atol=1e-9)
+    (tmp_path / "c.stl").write_text("hello")
+    with pytest.raises(ValueError, match="neither"):
+        read_stl(tmp_path / "c.stl")
+
+
+@pytest.mark.parametrize("n", [1, 2, 7, 16])
+def test_lines_on_edges_and_diagonals(n):
+    """The centres of a square grid lie exactly on the diagonals of the triangles; nothing may be lost or counted twice."""
+    v = voxelise(box((0, 0, 0), (1, 1, 1)), 1 / n)
+    assert v.part.all() and v.part.shape == (n, n, n) and v.fit == pytest.approx(1.0)
+
+
+def test_turned_box_and_sphere():
+    for axis, angle in ((2, 45.0), (2, 31.7), (0, 45.0), (1, 12.3)):
+        v = voxelise(turn(box((-1, -1, -0.5), (1, 1, 0.5)), angle, axis), 0.05)
+        assert abs(v.fit - 1) < 0.01
+    a = np.linspace(-np.pi / 2, np.pi / 2, 181)
+    profile = np.stack([np.cos(a), np.sin(a)], 1)
+    profile[[0, -1], 0] = 0.0
+    ball = revolve(profile, 360)
+    assert volume(ball) == pytest.approx(4 / 3 * np.pi, rel=2e-4)
+    v = voxelise(ball, 0.04)
+    r = np.sqrt(sum(c**2 for c in np.meshgrid(*v.centres(), indexing="ij")))
+    away = np.abs(r - 1) > 1e-3
+    assert (v.part == (r < 1))[away].all() and abs(v.fit - 1) < 0.01
+
+
+def test_lens_with_gate():
+    """A biconvex lens with a gate, overlapping shells, quarter model: the same cells as from the formula of its surface."""
+    R, edge, centre = 10.0, 1.5, 4.0
+    r = np.linspace(0, R, 201)
+    z = 0.5 * (edge + (centre - edge) * (1 - (r / R) ** 2))
+    lens = revolve(np.concatenate([np.stack([r, -z], 1), np.stack([r, z], 1)[::-1]]), 720)
+    v = voxelise(np.concatenate([lens, box((-R - 2, -1.5, -0.6), (-0.9 * R, 1.5, 0.6))]), (0.25, 0.25, 0.1), {1: 0.0, 2: 0.0})
+    x, y, z = np.meshgrid(*v.centres(), indexing="ij")
+    r = np.hypot(x, y)
+    want = ((r < R) & (z < 0.5 * (edge + (centre - edge) * (1 - (r / R) ** 2)))) | ((x < -0.9 * R) & (y < 1.5) & (z < 0.6))
+    assert v.part.shape == (88, 40, 20) and (v.part != want).sum() <= 1e-4 * want.sum()
+
+
+def test_overlapping_shells_and_bad_surfaces():
+    a, b = box((0, 0, 0), (2, 1, 1)), box((1, 0, 0), (3, 1, 1))
+    v = voxelise(np.concatenate([a, b]), 0.25)
+    assert v.part.all() and v.part.shape == (12, 4, 4) and np.isnan(v.fit)
+    x = [np.array([0.5, 1.5, 2.5])] + [np.array([0.3, 0.6])] * 2
+    assert (winding(np.concatenate([a, b]), *x)[:, 0, 0] == [1, 2, 1]).all()
+    assert voxelise(a[:, ::-1], 0.25).part.all()                            # inside out everywhere: harmless
+    with pytest.raises(ValueError, match="not closed"):
+        voxelise(a[np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0])[:, 2] <= 0], 0.25)           # without its top
+    with pytest.raises(ValueError, match="too large"):
+        voxelise(np.concatenate([box((0, 0, 0), (1, 1, 0.01)), box((0, 0, 1), (1, 1, 1.01))]), 1.0)
+
+
+def test_symmetry_and_wall_thickness():
+    plate = box((-3, -2, 0), (3, 2, 0.5))
+    v = voxelise(plate, (0.5, 0.5, 0.125), {0: 0.0, 1: 0.0})
+    assert v.part.shape == (6, 4, 4) and v.g.sym == (True, False, True, False, False, False) and v.fit == pytest.approx(1.0)
+    assert (cells_across(v.part, v.g) == 4).all()
+    half = voxelise(plate, (0.5, 0.5, 0.125), {2: 0.25})
+    assert half.part.shape[2] == 2 and (cells_across(half.part, half.g) == 4).all()
+    with pytest.raises(ValueError, match="not symmetric"):
+        voxelise(np.concatenate([plate, box((1, 1, 0), (3, 2, 2))]), 0.25, {1: 0.0})
+    with pytest.raises(ValueError, match="does not cut"):
+        voxelise(plate, 0.5, {2: 7.0})
+    post = np.zeros((9, 9, 9), bool)
+    post[:, :, :3] = post[3:5, 3:7, :] = True
+    n = cells_across(post, Spacing(1, 1, 1))
+    assert n[0, 0, 0] == 3 and n[3, 4, 8] == 2 and n[0, 0, 8] == 0
+
+
+@pytest.fixture
+def case(tmp_path):
+    mm, root = 1e-3, __import__("pathlib").Path(__file__).resolve().parents[1]
+    write_stl(tmp_path / "bar.stl", box((0, -4 * mm, 0), (24 * mm, 4 * mm, 2 * mm)))
+    c = dict(name="bar", stl="bar.stl", cell_mm=[2.0, 2.0, 0.25], symmetry_mm={"y": 0.0, "z": 1.0}, gate={"box": [[0, -4, 0], [2, 4, 2]]}, cut_off={"box": [[0, -4, 0], [2, 4, 2]]},
+             material=str(root / "data/materials/ps_678e.yaml"), melt_C=220, wall_C=50, h_wall=3000, fill_time_s=0.5, pack_MPa=[[0, 40], [30, 40]], eject_s=25, numerics={"dt_max": 0.3})
+    return tmp_path / "bar.yaml", c
+
+
+def cooling(**channel):
+    root = __import__("pathlib").Path(__file__).resolve().parents[1]
+    return dict(block_mm=[[-16, 0, 1], [40, 24, 25]], steel=str(root / "data/materials/steel_stavax.yaml"), open_s=5,
+                channels=[dict(along="y", at_mm=[[2, 13], [22, 13]], diameter_mm=8, coolant_C=50, h_film=1e4) | channel])
+
+
+def test_case_file_is_checked(case):
+    from moldsolve.case import load_case, mesh
+    path, c = case
+    for change, message in ((dict(melt_c=3), "unknown"), (dict(flow_cm3_s=3.0), "either"), (dict(pack_MPa=[[1, 3]]), "starting at 0"), (dict(cooling=cooling()), "either wall_C"),
+                            (dict(wall_C=None, cooling=cooling(h_film=None)), "channel 1: give either"), (dict(wall_C=None, cooling=cooling(diameter=8)), "unknown")):
+        path.write_text(yaml.safe_dump(c | change))
+        with pytest.raises(ValueError, match=message):
+            load_case(path)
+    path.write_text(yaml.safe_dump(c | dict(gate={"box": [[90, 0, 0], [95, 1, 1]]})))
+    with pytest.raises(ValueError, match="no cell"):
+        mesh(load_case(path))
+
+
+def test_complete_run(case):
+    """A polystyrene bar: the results agree with each other, and the files can be read by another program."""
+    import meshio
+    from moldsolve.case import finish, run
+    path, c = case
+    path.write_text(yaml.safe_dump(c))
+    out = run(path, log=lambda *a: None)
+    assert json.loads((path.parent / "results/bar.json").read_text())["cells"] == out["cells"] == 12 * 2 * 4
+    assert out["modelled_fraction"] == 0.25 and out["solid_at_ejection"] == 1.0 and out["voxel_volume_ratio"] == pytest.approx(1.0)
+    m, p = (meshio.read(path.parent / f"results/bar_{n}.vtu") for n in ("mould", "part"))
+    assert len(m.cells[0].data) == out["cells"] and len(p.cells[0].data) == out["cells"] - 8
+    assert p.points[:, 0].min() == pytest.approx(2.0) and p.points[:, 2].min() == pytest.approx(1.0) and p.points[:, 2].max() == pytest.approx(2.0)
+    # Shrinkage: what the nodes do, the factor in the summary, and a third of the volumetric shrinkage are three ways to the same number.
+    x, u = p.points, p.point_data["displacement_mm"]
+    length = -100 * np.polyfit(x[:, 0], u[:, 0], 1)[0]
+    volumetric = np.concatenate(m.cell_data["volumetric_shrinkage_percent"])[8:].mean()
+    print(f"length {length:.3f} %, summary {out['mean_linear_shrinkage_percent']:.3f} %, volume {volumetric:.3f} %, thickness {-100 * np.polyfit(x[:, 2], u[:, 2], 1)[0]:.3f} %")
+    assert abs(length - out["mean_linear_shrinkage_percent"]) < 0.05 and 0.1 < length < 0.8
+    assert out["part_mass_g"] == pytest.approx(22 * 8 * 2e-3 / 0.955, rel=0.02)
+    run(path, warp=False, log=lambda *a: None)                              # in two parts: the same numbers
+    again = finish(path, log=lambda *a: None)
+    assert all(again[n] == pytest.approx(out[n], rel=1e-6) for n in ("mean_linear_shrinkage_percent", "warpage_max_um", "residual_stress_mises_max_MPa"))
+
+
+def test_run_with_cooling(case):
+    """The bar in a mould with two channels per half. The heat the mould takes up must be the heat the plastic has lost; both come from different solvers."""
+    import meshio
+    from moldsolve.case import run
+    path, c = case
+    path.write_text(yaml.safe_dump(c | dict(wall_C=None, cooling=cooling())))
+    out = run(path, warp=False, log=lambda *a: None)
+    m = out["mould"]
+    assert m["heat_out_J"] == pytest.approx(m["heat_per_cycle_J"], rel=0.02) and 50 < m["surface_at_ejection_C"]["mean"] < m["surface_peak_C"]["mean"] < 80
+    v = meshio.read(path.parent / "results/bar_mould.vtu")
+    T, shrunk = (np.concatenate(v.cell_data[n]) for n in ("temperature_at_ejection_C", "volumetric_shrinkage_percent"))
+    rho, Tg = 1 / 0.955e-3, 100.0                                           # kg/m^3 at room temperature; C
+    lost = 24e-3 * 8e-3 * 2e-3 * rho * np.mean((1 - shrunk / 100) * (2289 * (220 - np.maximum(T, Tg)) + 1785 * (Tg - np.minimum(T, Tg))))
+    print(f"mould {m['heat_per_cycle_J']:.2f} J, plastic {lost:.2f} J, surface {m['surface_peak_C']}")
+    assert m["heat_per_cycle_J"] == pytest.approx(lost, rel=0.05)
+    assert "NumberOfComponents" in (path.parent / "results/bar_tool.vtr").read_text()
+
+
+def test_vtr_order(tmp_path):
+    """x runs fastest in the file."""
+    import base64
+    import xml.etree.ElementTree as ET
+    from moldsolve.vtk import write_vtr
+    a = np.arange(24).reshape(2, 3, 4)
+    write_vtr(tmp_path / "a.vtr", [np.arange(n + 1.0) for n in a.shape], {"a": a})
+    root = ET.parse(tmp_path / "a.vtr").getroot()
+    raw = base64.b64decode(root.find(".//CellData/DataArray").text)
+    assert root.find(".//Piece").get("Extent") == "0 2 0 3 0 4" and (np.frombuffer(raw[8:], "<i8") == [a[i, j, k] for k in range(4) for j in range(3) for i in range(2)]).all()

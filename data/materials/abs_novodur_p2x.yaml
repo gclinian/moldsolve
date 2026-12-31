@@ -1,0 +1,42 @@
+# ABS for injection moulding: Novodur P2X (Bayer). All rows from Zoetelief, Douven, Ingen Housz, Polym. Eng. Sci. 36(14), 1886 (1996), 10.1002/pen.10585,
+# Appendix B, pp. 1895-1896, read from page images. The authors took the p-v-T data from another grade, Novodur PH-AT (their ref. 20).
+name: ABS_Novodur_P2X
+synthetic: false
+params:
+  # --- two-domain Tait, eq B.5-B.8, used with T - Tg(0) and B in Celsius like ps_678e.yaml; see the notes there. ---
+  b1L: {value: 9.73e-4, unit: m^3/kg,   source: "10.1002/pen.10585", locator: "Table 3", note: "a0, melt"}
+  b1S: {value: 9.73e-4, unit: m^3/kg,   source: "10.1002/pen.10585", locator: "Table 3", note: "a0, glass"}
+  b2L: {value: 5.60e-7, unit: m^3/kg/K, source: "10.1002/pen.10585", locator: "Table 3", note: "a1, melt"}
+  b2S: {value: 2.27e-7, unit: m^3/kg/K, source: "10.1002/pen.10585", locator: "Table 3", note: "a1, glass"}
+  B0L: {value: 2.61e8,  unit: Pa,       source: "10.1002/pen.10585", locator: "Table 3", note: "B0, melt; see ps_678e.yaml"}
+  B0S: {value: 3.05e8,  unit: Pa,       source: "10.1002/pen.10585", locator: "Table 3", note: "B0, glass"}
+  B1L: {value: 3.90e-3, unit: 1/K,      source: "10.1002/pen.10585", locator: "Table 3", note: "melt"}
+  B1S: {value: 4.10e-3, unit: 1/K,      source: "10.1002/pen.10585", locator: "Table 3", note: "glass"}
+  b5:  {value: 363.0,   unit: K,        source: "10.1002/pen.10585", locator: "Table 3", note: "Tg(0). Lower than WLF_Tr, unlike for PS"}
+  b6:  {value: 1.47e-7, unit: K/Pa,     source: "10.1002/pen.10585", locator: "Table 3", note: "s"}
+  C_tait: {value: 0.0894, unit: "-",    source: "10.1002/pen.10585", locator: "eq B.8", note: ""}
+  # --- 7-constant Cross model, eq B.1-B.4 (natural exponent) ---
+  cross_n:    {value: 0.2030,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_tau:  {value: 1.175e5, unit: Pa,   source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_H:    {value: 1.669e5, unit: Pa*s, source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_T0:   {value: 443.0,   unit: K,    source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_c1:   {value: 13.15,   unit: "-",  source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_c2:   {value: 117.0,   unit: K,    source: "10.1002/pen.10585", locator: "Table 2", note: ""}
+  cross_s:    {value: 0.0,     unit: K/Pa, source: "10.1002/pen.10585", locator: "Table 2", note: "no effect of the pressure on the viscosity"}
+  # --- thermal ---
+  k:       {value: 0.16,   unit: W/m/K,  source: "10.1002/pen.10585", locator: "p. 1895", note: "melt and solid; the same value as for PS"}
+  cp_melt: {value: 2289.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "above Tg; the same value as for PS"}
+  cp_glass: {value: 1785.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "below Tg; the same value as for PS"}
+  # --- time-temperature shift of the glassy spectrum, eq B.9-B.10 ---
+  WLF_C1: {value: 14.22,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 5", note: "base 10. Eq B.9 is printed without the minus sign"}
+  WLF_C2: {value: 47.01,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}
+  WLF_C3: {value: 0.3291, unit: 1/K,  source: "10.1002/pen.10585", locator: "Table 5", note: "natural exponent, for the glass"}
+  WLF_Tr: {value: 373.0,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}
+# Relaxation spectrum at WLF_Tr, Table 4. The paper lists six modes; the first four are the glass. Their sum is 837 MPa; the text gives 1012 MPa as the elastic shear modulus.
+glass:
+  tau_s: [4.706e-9, 4.410e-6, 2.082e-3, 6.198e-1]
+  G_Pa:  [5.074e+7, 8.688e+7, 2.904e+8, 4.091e+8]
+# The last two are the rubber plateau of the melt: 0.06 % of the stiffness, but 740 Pa*s at 513 K, where the Cross model already gives 1180. They must not be added to it.
+melt_modes_not_used:
+  tau_s: [3.035e+6, 2.749e+8]
+  G_Pa:  [3.573e+5, 1.185e+5]

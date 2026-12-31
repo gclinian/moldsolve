@@ -1,0 +1,43 @@
+# Zoetelief, Douven, Ingen Housz 1996, 10.1002/pen.10585, Fig. 12 (PS, specimen A): in-plane residual stress after ejection. Read from the figure at 400 dpi; reading error about 0.1 MPa and 0.005.
+# measured: layer removal; the printed points are symmetric, so only one half is listed. authors: their visco-elastic calculation.
+# The measurement fits a polynomial to the curvature; the authors say this underestimates the stress near the walls.
+series,z_over_half_thickness,stress_MPa
+measured,0.998,3.92
+measured,0.983,2.82
+measured,0.947,-0.05
+measured,0.908,-1.42
+measured,0.872,-2.17
+measured,0.834,-2.49
+measured,0.795,-2.39
+measured,0.757,-1.82
+measured,0.719,-1.42
+measured,0.682,-0.97
+measured,0.644,-0.46
+measured,0.605,-0.05
+measured,0.567,0.08
+measured,0.530,0.56
+measured,0.492,0.78
+measured,0.454,0.91
+measured,0.417,1.02
+measured,0.379,1.10
+measured,0.340,1.18
+measured,0.304,1.10
+measured,0.266,0.97
+measured,0.228,0.80
+measured,0.189,0.78
+measured,0.151,0.80
+measured,0.115,0.83
+measured,0.078,0.89
+measured,0.040,0.91
+measured,0.001,0.91
+authors,1.000,7.40
+authors,0.954,-8.37
+authors,0.906,-9.50
+authors,0.856,-5.34
+authors,0.800,-4.13
+authors,0.701,-0.64
+authors,0.600,1.02
+authors,0.500,1.90
+authors,0.399,2.33
+authors,0.300,2.49
+authors,0.001,2.71

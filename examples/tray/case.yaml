@@ -1,0 +1,17 @@
+# A small polystyrene tray. Run:  python examples/tray/make_stl.py && python -m moldsolve examples/tray/case.yaml
+# Made-up part and process, to show the workflow. Lengths in mm, temperatures in C, pressures in MPa.
+name: tray
+stl: tray.stl
+cell_mm: 1.0                    # or [x, y, z]. Coarse, for a first look (a few minutes on 4 cores); 8 cells across the 2 mm walls need 0.25
+symmetry_mm: {y: 0.0}           # model only y > 0
+gate: {box: [[-6, -8, 0], [-5.4, 8, 2]]}        # the melt enters here; also `centre` and `radius`
+cut_off: {box: [[-6, -8, 0], [0, 8, 2]]}        # cut away before the part warps
+material: ../../data/materials/ps_678e.yaml
+melt_C: 220
+wall_C: 45
+h_wall: 3000                    # W/m^2/K, between plastic and mould
+fill_time_s: 1.0                # or flow_cm3_s
+pack_MPa: [[0, 40], [8, 40], [8.1, 0]]          # [seconds after filling, pressure at the gate]
+eject_s: 25                     # after the start of injection
+room_C: 23
+output: results

@@ -1,0 +1,73 @@
+# Zoetelief, Douven, Ingen Housz 1996, 10.1002/pen.10585, Fig. 16 (ABS, specimen B, between P2 and P3): in-plane residual stress in the flow direction. Read at 600 dpi; reading error about 0.2 MPa (authors: 0.4) and 0.01.
+# measured x: the circles, from bars cut along the flow. authors: their visco-elastic calculation. The two series that make up the circles (milled from either side) are not told apart here.
+series,z_over_half_thickness,stress_MPa
+measured x,-1.001,6.47
+measured x,-0.983,-0.12
+measured x,-0.966,-4.06
+measured x,-0.952,-5.78
+measured x,-0.944,-6.77
+measured x,-0.928,-7.19
+measured x,-0.915,-8.25
+measured x,-0.895,-8.21
+measured x,-0.856,-6.66
+measured x,-0.840,-5.74
+measured x,-0.777,-2.10
+measured x,-0.610,0.94
+measured x,-0.522,0.81
+measured x,-0.442,0.94
+measured x,-0.376,1.29
+measured x,-0.272,2.02
+measured x,-0.199,1.25
+measured x,-0.199,1.82
+measured x,-0.136,1.84
+measured x,-0.120,1.71
+measured x,-0.044,2.48
+measured x,-0.034,1.54
+measured x,0.034,1.80
+measured x,0.091,1.78
+measured x,0.133,1.56
+measured x,0.198,1.89
+measured x,0.200,1.73
+measured x,0.266,0.83
+measured x,0.280,2.42
+measured x,0.340,2.57
+measured x,0.438,2.15
+measured x,0.517,1.14
+measured x,0.599,0.28
+measured x,0.669,0.83
+measured x,0.733,0.63
+measured x,0.828,-1.35
+measured x,0.866,-3.71
+measured x,0.886,-4.83
+measured x,0.906,-6.11
+measured x,0.920,-6.53
+measured x,0.941,-7.19
+measured x,0.953,-7.06
+measured x,0.967,-6.33
+measured x,0.981,-4.41
+measured x,1.000,0.52
+authors,-1,-1.5
+authors,-0.945,-13.4
+authors,-0.885,-8.5
+authors,-0.835,-4.7
+authors,-0.78,-2.2
+authors,-0.72,-0.6
+authors,-0.61,1.8
+authors,-0.555,2.4
+authors,-0.5,2.2
+authors,-0.3,2.9
+authors,-0.1,3.5
+authors,0.05,3.6
+authors,0.2,3.3
+authors,0.35,2.9
+authors,0.44,2.5
+authors,0.5,2.8
+authors,0.555,2.6
+authors,0.61,1.8
+authors,0.67,0.7
+authors,0.72,-0.3
+authors,0.78,-2.2
+authors,0.835,-5.3
+authors,0.89,-9.4
+authors,0.945,-13.7
+authors,1,0
