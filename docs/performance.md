@@ -30,3 +30,12 @@ Filling, packing and cooling until everything is solid, with compilation:
 The mould temperature of the lens tool to the periodic state (5 cycles) takes 12 s for 0.49 million cells and 47 s for 2.43 million on the GPU. The elastic step runs on the CPU only.
 
 Small cases gain little from a GPU: compilation takes a large part of the time.
+
+## Memory on the GPU
+
+Seen with `nvidia-smi` for the tray example with a glass (double precision, `XLA_PYTHON_CLIENT_PREALLOCATE=false`); JAX takes memory in large pieces, so the need itself can be lower.
+
+| Grid | Cells in the cavity | Filling | Packing |
+|---|---|---|---|
+| 199 × 61 × 37 | 133,414 | 2.5 GiB | 4.5 GiB |
+| 264 × 80 × 48 | 303,360 | 4.0 GiB | 8.1 GiB |
