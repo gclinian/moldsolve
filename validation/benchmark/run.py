@@ -1,4 +1,4 @@
-"""Time of one flow solve (tol 1e-4, cold start) and of one filling step on the lens of m1_fill3d, for several grids. Same code on CPU and GPU.
+"""Time of one flow solve (tol 1e-4, cold start) and of one filling step on a biconvex lens, 20 mm across, for several grids. Same code on CPU and GPU.
 
     python validation/benchmark/run.py --nx 48 96 144 --out validation/benchmark/cpu.json
 

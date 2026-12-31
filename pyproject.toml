@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moldsolve"
-version = "0.1.0"
+version = "0.1.1"
 description = "Open-source, GPU-accelerated 3-D injection-moulding simulation: filling, packing, mould cooling, warpage and residual stress"
 readme = "README.md"
 license = "GPL-3.0-or-later"

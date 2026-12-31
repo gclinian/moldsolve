@@ -201,11 +201,14 @@ def warp(part, g: Spacing, shrinkage, *, E, nu, stress0=None, tol=1e-8, maxiter=
 def release(part, g: Spacing, packed, eos, glass, T_room, *, give=0.0, **kw) -> Warpage:
     """Ejection and cooling to T_room of a part packed with a glass (pack3d.pack): one elastic step from the stress and the mass of every voxel.
     The part must be cold at ejection, because nothing relaxes any more here. Voxels keep their deviatoric stress; how much they shrink follows
-    from the volume that their mass has without pressure at T_room."""
+    from the volume that their mass has without pressure at T_room. Displacements count from the cavity, so what the part had already come off the wall is included."""
     K, G = 1.0 / float(eos.compressibility(0.0, T_room)), sum(glass.G)
-    solid_volume = packed.mass / g.vol * float(eos.v(0.0, T_room)) / ((1.0 - packed.void) * (1.0 + give * np.maximum(packed.p, 0.0)))
+    slack = np.zeros((*part.shape, 3, 3)) if packed.slack is None else packed.slack
+    gone = np.trace(slack, axis1=-2, axis2=-1)
+    solid_volume = packed.mass / g.vol * float(eos.v(0.0, T_room)) / ((1.0 - packed.void) * (1.0 + give * np.maximum(packed.p, 0.0)) * (1.0 - gone))
     shrink = np.where(part, np.cbrt(np.where(part, solid_volume, 1.0)) - 1.0, 0.0)
-    return warp(part, g, shrink, E=9 * K * G / (3 * K + G), nu=(3 * K - 2 * G) / (2 * (3 * K + G)), stress0=packed.stress, **kw)
+    stress = packed.stress + (K - 2 * G / 3) * gone[..., None, None] * np.eye(3) + 2 * G * slack
+    return warp(part, g, shrink, E=9 * K * G / (3 * K + G), nu=(3 * K - 2 * G) / (2 * (3 * K + G)), stress0=stress, **kw)
 
 
 def form_error(w, g):

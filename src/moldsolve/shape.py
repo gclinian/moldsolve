@@ -153,9 +153,9 @@ def voxelise(triangles, cell, symmetry: dict | None = None) -> Voxels:
     return Voxels(part, g, lo, float("nan") if count.max() > 1 else float(part.sum() * g.vol / whole))
 
 
-def cells_across(part, g: Spacing) -> np.ndarray:
-    """Number of cells through the wall at every cell of the part: the shortest of its three straight runs. Mirrored across symmetry planes."""
-    best = np.full(part.shape, np.iinfo(np.int32).max, np.int32)
+def _runs(part, g: Spacing):
+    """For every cell and each axis: number of cells in the straight run through it, and the index of the middle of that run. Mirrored across symmetry planes."""
+    out = []
     for ax in range(3):
         p = np.moveaxis(part, ax, 0).astype(np.int32)
         up, down = p.copy(), p.copy()
@@ -165,8 +165,99 @@ def cells_across(part, g: Spacing) -> np.ndarray:
             down[i] = (down[i + 1] + 1) * p[i]
         run = up + down - 1
         k = np.arange(len(p)).reshape(-1, *(1,) * (p.ndim - 1))
-        for touches, side in ((up == k + 1, 2 * ax), (down == len(p) - k, 2 * ax + 1)):
+        mid = k + 0.5 * (down - up)
+        for touches, side, plane in ((up == k + 1, 2 * ax, -0.5), (down == len(p) - k, 2 * ax + 1, len(p) - 0.5)):
             if g.sym[side]:
-                run = np.where(touches, 2 * run, run)
-        best = np.minimum(best, np.moveaxis(run, 0, ax))
-    return np.where(part, best, 0)
+                run, mid = np.where(touches, 2 * run, run), np.where(touches, plane, mid)
+        out.append((np.moveaxis(run, 0, ax), np.moveaxis(mid, 0, ax)))
+    return out
+
+
+def cells_across(part, g: Spacing) -> np.ndarray:
+    """Number of cells through the wall at every cell of the part: the shortest of its three straight runs. Mirrored across symmetry planes."""
+    return np.where(part, np.minimum.reduce([run for run, _ in _runs(part, g)]), 0)
+
+
+def across_wall(part, g: Spacing) -> np.ndarray:
+    """In which directions the part is thin, (3, 3, *grid): a symmetric tensor A with trace 1, so that A : stress is the stress with which the walls hold the part there.
+    n n in a wall with the normal n, (I - e e) / 2 in a rod along the axis e of the grid, I / 3 in a block and in any other rod. Where walls meet, the values around run into each other."""
+    part = np.asarray(part, bool)
+    n, length, meet = _walls(part, g)
+    A = n[:, None] * n[None]
+    order = np.argsort(length, 0)
+    short, second, long_ = (np.take_along_axis(length, order[i:i + 1], 0)[0] for i in range(3))
+    rod = part & ~meet & ~n.any(0) & (second < 1.5 * short) & (long_ >= 1.5 * second)
+    for a in range(3):
+        A[a, a][rod & (order[2] != a)] = 0.5
+    block = part & ~meet & ~n.any(0) & ~rod
+    for a in range(3):
+        A[a, a][block] = 1.0 / 3.0
+    known = part & ~meet
+    while True:                                                         # inwards from the walls, one layer of cells at a time
+        total, count = np.zeros_like(A), np.zeros(part.shape)
+        for ax in range(3):
+            for to, of in ((slice(1, None), slice(None, -1)), (slice(None, -1), slice(1, None))):
+                to, of = (tuple(s if i == ax else slice(None) for i in range(3)) for s in (to, of))
+                total[(..., *to)] += A[(..., *of)] * known[of]
+                count[to] += known[of]
+        new = meet & ~known & (count > 0)
+        if not new.any():
+            for a in range(3):
+                A[a, a][part & ~known] = 1.0 / 3.0                      # no wall next to it to go by
+            return A
+        A[..., new] = total[..., new] / count[new]
+        known |= new
+
+
+def _walls(part, g: Spacing, window=9):
+    """The direction across the wall (unit vectors of either sign, zero in rods and blocks), the lengths of the three straight runs through every cell, and the cells where walls meet.
+
+    Along the axis of the shortest run, the middle of the wall is a height over the other two axes; its slope gives the inclination. On the staircase of an inclined
+    wall that height moves in steps of half a cell, so the slope is averaged over `window` cells. Where walls meet, all runs may lead along one of them. The largest ball that fits
+    into the part around such a run is much smaller than the run; so it is at the free edge of a wall, which then also takes its direction from the wall next to it."""
+    from scipy.ndimage import distance_transform_edt, uniform_filter
+    h = np.array(g[:3])
+    room = [(0 if g.sym[2 * i] else 1, 0 if g.sym[2 * i + 1] else 1) for i in range(3)]
+    padded = np.pad(part, room)
+    depth = np.full(part.shape, np.inf) if padded.all() else distance_transform_edt(padded, sampling=h)[tuple(slice(a, a + n) for (a, _), n in zip(room, part.shape))]
+    runs = _runs(part, g)
+    length = np.stack([np.where(part, run * d, np.inf) for (run, _), d in zip(runs, h)])
+    for ax in range(3):
+        if g.sym[2 * ax] and g.sym[2 * ax + 1]:                     # endless
+            length[ax] = np.where(part & (runs[ax][0] >= part.shape[ax]), np.inf, length[ax])
+    thin, normal, meet = np.argmin(length, 0), np.zeros((3, *part.shape)), np.zeros(part.shape, bool)
+    for a in range(3):
+        here = part & (thin == a)
+        if not here.any():
+            continue
+        n = np.zeros((3, *part.shape))
+        n[a] = 1.0
+        for b in (i for i in range(3) if i != a):
+            cut = lambda v, lo, hi: v[tuple(slice(lo, hi) if i == b else slice(None) for i in range(3))]
+            run, mid = runs[a]
+            lo, hi = cut(run, None, -1), cut(run, 1, None)
+            same = cut(part, None, -1) & cut(part, 1, None) & (2 * np.maximum(lo, hi) < 3 * np.minimum(lo, hi))        # not where a rib or a step begins
+            step = np.where(same, np.diff(mid, axis=b), 0.0)
+            pad = lambda v, w: np.pad(v.astype(float), [w if i == b else (0, 0) for i in range(3)])
+            total = lambda v: uniform_filter(pad(v, (1, 0)) + pad(v, (0, 1)), window, mode="constant")
+            count = total(same)
+            n[b] = -np.where(count > 1e-9, total(step) / np.maximum(count, 1e-9), 0.0) * h[a] / h[b]
+        n /= np.sqrt((n**2).sum(0))
+        across = length[a] * n[a]
+        leads_along = here & (across > 3.0 * _largest_in_run(part, depth, a))
+        meet |= leads_along
+        here &= ~leads_along
+        for b in (i for i in range(3) if i != a):                    # an endless inclined wall has a run of across / |n[b]| along the other axes
+            here &= length[b] >= across * np.minimum(1.5, 0.7 / np.maximum(np.abs(n[b]), 1e-9))
+        normal[:, here] = n[:, here]
+    return normal, length, meet
+
+
+def _largest_in_run(part, a, ax):
+    """The largest value of `a` in the straight run through every cell along one axis."""
+    p, a = np.moveaxis(part, ax, 0), np.moveaxis(a, ax, 0)
+    up, down = np.where(p, a, 0.0), np.where(p, a, 0.0)
+    for i in range(1, len(p)):
+        up[i] = np.where(p[i], np.maximum(up[i], up[i - 1]), 0.0)
+        down[-1 - i] = np.where(p[-1 - i], np.maximum(down[-1 - i], down[-i]), 0.0)
+    return np.moveaxis(np.maximum(up, down), 0, ax)

@@ -91,3 +91,22 @@ def test_very_flat_cells(flat):
     middle = np.abs(w.nodes[:, flat] - 5e-4) < 1e-9
     assert abs(-2 * np.polyfit(x[middle], u[middle], 2)[0] - 1.0) < 1e-3
     assert np.abs(w.stress).max() < 2.3e9 * 5e-4 * 1e-3                 # a linear strain needs no stress
+
+
+def test_release_counts_the_gap_to_the_wall():
+    """A cold part without stress that is already thinner than the cavity: at release nothing else moves, in the plane it keeps its size."""
+    from moldsolve.elastic_backend import release
+    from moldsolve.pack3d import PackResult
+    from moldsolve.pvt import Linear
+    from moldsolve.viscoelastic import Glass
+    part, g, z = plate((10, 8, 6), (0.01, 0.008, 0.002))
+    gone = np.broadcast_to(0.004 - 1500.0 * z**2, part.shape)
+    slack = gone[..., None, None] * np.diag([0.0, 0.0, 1.0])
+    eos, zero = Linear(1e-3, 1 / 3e9, 0.0, 300.0), np.zeros(part.shape)
+    packed = PackResult(zero + 300.0, zero, g.vol / 1e-3 * (1 - gone), zero, zero, void=zero, stress=np.zeros((*part.shape, 3, 3)), slack=slack)
+    r = release(part, g, packed, eos, Glass((1e9,), (1.0,), 300.0, 10.0, 50.0, 0.0), 300.0)
+    x, u = r.nodes - r.nodes.mean(0), r.displacement
+    top = np.abs(x[:, 2]) > 0.00099
+    thinner = np.abs(u[top, 2]) * 2
+    print(f"thinner by {thinner.min() * 1e6:.3f} to {thinner.max() * 1e6:.3f} um, layers add up to {gone[0, 0].sum() * g.dz * 1e6:.3f}; in the plane {np.abs(u[:, :2]).max() * 1e6:.1e} um; stress {np.abs(r.stress).max():.1e} Pa")
+    assert np.allclose(thinner, gone[0, 0].sum() * g.dz, rtol=1e-4) and np.abs(u[:, :2]).max() < 1e-10 and np.abs(r.stress).max() < 1e3

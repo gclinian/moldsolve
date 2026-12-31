@@ -14,8 +14,8 @@ It does **not** replace commercial mould-flow software. What is known about its 
 |---|---|
 | Exact solutions and independent calculations | flow, filling, packing, heat, relaxation, bending: see `tests/` |
 | Cavity pressure, polystyrene plate and ABS strip | 1 to 2 MPa rms at peaks of 44 to 47 MPa. Two inputs (plate) and three (strip) are not used as the paper prints them |
-| Shrinkage, polystyrene plate, 11 conditions | error 0.09 (along the flow) and 0.13 (across) percentage points rms, measured 0.27 to 0.68 %. It falls with the packing pressure as it should, but only 60 to 70 % as much as measured |
-| Residual stress | right shape. The peak is 1.2 to 1.3 times (ABS) and 2.6 times (polystyrene) the measured one. Part of this may be relaxation during the measurement, which is not proven |
+| Shrinkage, polystyrene plate, 11 conditions | error 0.11 (along the flow) and 0.16 (across) percentage points rms, measured 0.27 to 0.68 %. It falls with the packing pressure as it should, but only 50 to 60 % as much as measured |
+| Residual stress | right shape, but too large: the peak is 1.4 to 1.5 times (ABS) and 2.6 times (polystyrene) the measured one, the tension in the core about 3 times. An independent one-dimensional model gives the same. Part of this may be relaxation during the measurement, which is not proven |
 | Warpage of a real part, birefringence | not compared with any measurement |
 | Commercial software | not compared, neither accuracy nor speed |
 

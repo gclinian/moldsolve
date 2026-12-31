@@ -121,7 +121,7 @@ def main():
         d = np.interp(lit[n][0], out["time_s"], out["pressure_MPa"][n[:2]]) - lit[n][1]
         out["pressure_error_MPa"][n] = {"rms": float(np.sqrt((d**2).mean())), "max": float(np.abs(d).max()), "mean": float(d.mean()), "rms_first_5s": float(np.sqrt((d[lit[n][0] <= 5] ** 2).mean()))}
     tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}" + ("" if a.beta is None else f"_beta{a.beta:g}") + (f"_mould{a.mould:g}" if a.mould != 1 else "") + (f"_max{a.eta_max:.0e}" if a.eta_max != 1e8 else "") + (f"_w{a.entrance:g}" if a.entrance != 6 else "") + ("_printed" if a.eos_as_printed else "")
-    fields = dict(cavity=cavity, x=x, spacing=g[:3], sym=g.sym, T=r.T, p=r.p, mass=r.mass, void=r.void, stress_in_mould=r.stress, p_freeze=r.p_freeze, t_freeze=r.t_freeze)
+    fields = dict(cavity=cavity, x=x, spacing=g[:3], sym=g.sym, T=r.T, p=r.p, mass=r.mass, void=r.void, stress_in_mould=r.stress, slack=r.slack, p_freeze=r.p_freeze, t_freeze=r.t_freeze)
     if a.no_warp or r.status != "ok":
         save("nowarp_" + tag, out, fields)
     else:
@@ -131,7 +131,7 @@ def main():
 def finish(tag, out, d, g, eos, glass):
     from moldsolve.elastic_backend import release
     t0, cavity = time.time(), d["cavity"]
-    w = release(cavity, g, PackResult(d["T"], d["p"], d["mass"], d["p_freeze"], d["t_freeze"], void=d["void"], stress=d["stress_in_mould"]), eos, glass, T_ROOM, give=out["give"])
+    w = release(cavity, g, PackResult(d["T"], d["p"], d["mass"], d["p_freeze"], d["t_freeze"], void=d["void"], stress=d["stress_in_mould"], slack=d["slack"] if "slack" in d else None), eos, glass, T_ROOM, give=out["give"])
     s = np.full((*cavity.shape, 3, 3), np.nan)
     s[cavity] = w.stress
     x, z = d["x"], (np.arange(cavity.shape[2]) + 0.5) / cavity.shape[2]

@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from moldsolve.flow3d import Spacing
-from moldsolve.shape import box, cells_across, read_stl, revolve, volume, voxelise, winding, write_stl
+from moldsolve.shape import across_wall, box, cells_across, read_stl, revolve, volume, voxelise, winding, write_stl
 
 
 def turn(t, degrees, axis=2):
@@ -175,3 +175,45 @@ def test_vtr_order(tmp_path):
     root = ET.parse(tmp_path / "a.vtr").getroot()
     raw = base64.b64decode(root.find(".//CellData/DataArray").text)
     assert root.find(".//Piece").get("Extent") == "0 2 0 3 0 4" and (np.frombuffer(raw[8:], "<i8") == [a[i, j, k] for k in range(4) for j in range(3) for i in range(2)]).all()
+
+
+@pytest.mark.parametrize("degrees", [0, 5, 20, 45, 70])
+def test_direction_across_a_slab(degrees):
+    a, nt, size = np.radians(degrees), 8, 64
+    x, _, z = np.meshgrid(*(np.arange(n) + 0.5 for n in (size, 3, size)), indexing="ij")
+    across, along = -(x - 32.1) * np.sin(a) + (z - 32.1) * np.cos(a), (x - 32.1) * np.cos(a) + (z - 32.1) * np.sin(a)
+    part = (abs(across) < nt / 2) & (abs(along) < 27)
+    A = across_wall(part, Spacing(1.0, 1.0, 1.0, (False, False, True, True, False, False)))[..., part & (abs(along) < 15)]
+    n = np.array([-np.sin(a), 0.0, np.cos(a)])
+    off = np.degrees(np.arccos(np.sqrt(np.clip(np.einsum("abc,a,b->c", A, n, n), 0, 1))))
+    print(f"slab at {degrees} degrees: wall direction off by {off.mean():.1f} on average, {off.max():.1f} at most")
+    assert off.max() < 6 and np.allclose((A**2).sum((0, 1)), 1)
+
+
+def test_direction_across_ribs_and_flat_cells():
+    """Ribs and floors have their own directions; flat cells and symmetry planes do not matter."""
+    tray = np.zeros((40, 30, 14), bool)
+    tray[:, :, :4] = tray[:4] = tray[20:23, :, :10] = True
+    A = across_wall(tray, Spacing(1.0, 1.0, 1.0))
+    assert (A[2, 2, 6:18, :, :4] == 1).all() and (A[0, 0, :4, :, 5:] == 1).all() and (A[0, 0, 20:23, :, 5:10] == 1).all()
+    A = across_wall(np.ones((60, 12, 24), bool), Spacing(5e-3, 5e-3, 5e-5, (False, False, True, False, True, False)))
+    assert (A[2, 2] == 1).all() and np.count_nonzero(A) == A[2, 2].size
+
+
+def test_directions_where_walls_meet():
+    """A box without a lid, half of it modelled. In an upright edge all straight runs lead along a wall, and the shortest is the height of the box, not a thickness."""
+    p = np.ones((60, 30, 24), bool)
+    p[4:-4, :-4, 4:] = False
+    A = across_wall(p, Spacing(1.0, 1.0, 1.0, (False, False, True, False, False, False)))
+    assert np.allclose(A[0, 0] + A[1, 1] + A[2, 2], p) and not A[~np.eye(3, dtype=bool)].any()
+    assert (A[0, 0, :4, :24, 6:] == 1).all() and (A[1, 1, 8:-8, -4:, 6:] == 1).all() and (A[2, 2, 8:-8, :24, :4] == 1).all()
+    edge = A[..., -4:, -4:, 8:-2]
+    assert not edge[2, 2].any() and np.allclose(edge[0, 0], (np.tri(4) - 0.5 * np.eye(4))[..., None])          # one wall goes over into the other along the diagonal
+
+
+def test_directions_in_rods_and_blocks():
+    g = Spacing(1.0, 1.0, 1.0)
+    rod, block = across_wall(np.ones((5, 30, 6), bool), g), across_wall(np.ones((6, 6, 7), bool), g)
+    assert (rod[0, 0] == 0.5).all() and (rod[2, 2] == 0.5).all() and not rod[1].any() and np.allclose(block, np.eye(3)[..., None, None, None] / 3)
+    rod = across_wall(np.ones((3, 1, 4), bool), Spacing(1.0, 1.0, 1.0, (True, False, True, True, True, False)))          # endless along y, a quarter of the section
+    assert (rod[0, 0] == 0.5).all() and (rod[2, 2] == 0.5).all()

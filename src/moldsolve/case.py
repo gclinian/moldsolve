@@ -233,7 +233,7 @@ def run(path, *, cell=None, warp=True, output=None, log=partial(print, flush=Tru
     if tool:
         out["mould"] = tool
     out |= {"wall_time_s": {"mould": t_mould - t0, "fill": t1 - t_mould, "pack": t2 - t1}, "remarks": remarks}
-    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress))
+    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack))
     if warp:
         _eject(c, doc, state, out, log)
     else:
@@ -257,7 +257,7 @@ def _eject(c, doc, state, out, log):
     log("ejection and warpage")
     t0, g, part, T_room, eos = time.time(), Spacing(*(float(h) for h in state["spacing"]), tuple(bool(b) for b in state["sym"])), state["part"], c["room_C"] + 273.15, tait_from_yaml(doc)
     if "stress" in state:
-        w = release(part, g, PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"]), eos, glass_from_yaml(doc), T_room, give=float(state["give"]))
+        w = release(part, g, PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack")), eos, glass_from_yaml(doc), T_room, give=float(state["give"]))
     else:
         w = elastic(part, g, np.where(part, np.asarray(frozen_strain(eos, np.nan_to_num(state["p_freeze"]), T_room)), 0.0), E=value(doc, "E_glass"), nu=value(doc, "nu_glass"))
     s, left, weight = form_error(w, g)

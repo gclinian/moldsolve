@@ -67,6 +67,14 @@ class Glass(NamedTuple):
         up = jnp.maximum(d, 0.0)
         return jnp.where(d > 0, -LN10 * self.C1 * up / (self.C2 + up), jnp.minimum(-self.C3 * d, LN10 * LOG10_AT_MAX))
 
+    def T_set(self, p=0.0, lasting=0.1):
+        """Temperature below which stress takes more than `lasting` seconds to relax (mean over the modes, by modulus): the material holds a shape instead of flowing."""
+        need = np.log10(np.dot(self.G, self.tau) / sum(self.G) / lasting)         # decades by which it must be faster than at Tr
+        if need >= self.C1:
+            return jnp.full(jnp.shape(p), jnp.inf)
+        d = need * self.C2 / (self.C1 - need) if need > 0 else (need * LN10 / self.C3 if self.C3 > 0 else -jnp.inf)
+        return self.Tr + d + self.s * jnp.maximum(p, 0.0)
+
     def step(self, T, p, dt):
         """For one time step, per mode: the part of the stress that is left, and the effective viscosity (stress = left * old + 2 eta * rate).
         Exact for a constant rate: eta is G tau for a mode that relaxes within the step, and G dt for one that does not relax at all."""

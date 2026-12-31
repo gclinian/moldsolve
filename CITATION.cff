@@ -3,7 +3,7 @@ title: "MoldSolve: open-source, GPU-accelerated 3-D injection-moulding simulatio
 message: "If you use this software, please cite it, together with the sources of the material and measured data you use (listed in the data files)."
 type: software
 license: GPL-3.0-or-later
-version: 0.1.0
+version: 0.1.1
 authors:
   - family-names: Lin
     given-names: Ian
