@@ -1,6 +1,6 @@
 # MoldSolve
 
-Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling → packing and cooling, with crystallisation → warpage and residual stress**, with the temperature of the mould and its cooling channels. From an STL file to a results page in the browser. Runs on a laptop or on an NVIDIA GPU.
+Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling → packing and cooling, with crystallisation → warpage and residual stress**, with the temperature of the mould and its cooling channels. From an STL or STEP file to a results page in the browser. Runs on a laptop or on an NVIDIA GPU.
 
 [中文說明](README.zh-TW.md) · [Method](docs/method.md) · [Case file](docs/case_file.md) · [Comparison with experiments](docs/validation.md) · [Speed](docs/performance.md) · [Changes](CHANGELOG.md)
 
@@ -45,7 +45,7 @@ Python 3.12 or later. Tested on Linux only. An NVIDIA GPU is used if there is on
 ```bash
 git clone https://github.com/gclinian/moldsolve && cd moldsolve
 python -m venv .venv && . .venv/bin/activate
-pip install -e .
+pip install -e .               # with STEP files: pip install -e ".[step]"
 ```
 
 ## First run
@@ -57,7 +57,7 @@ moldsolve run examples/tray/case.yaml            # some seconds; the first time 
 
 Open `examples/tray/results/tray.html`. The grid of the example is coarse, to show the workflow; `--cell 0.25` gives 8 cells across the walls. `cooled.yaml` is the same part with cooling channels instead of a fixed wall temperature, `hdpe.yaml` the same in polyethylene.
 
-For your own part, an STL file of the part with its gate:
+For your own part, an STL or STEP file of the part with its gate:
 
 ```bash
 moldsolve inspect part.stl             # size, walls, symmetry, where a gate may be, useful cell sizes
@@ -65,8 +65,10 @@ moldsolve new part.stl                 # writes part.yaml, with null where you h
 moldsolve check part.yaml              # what is wrong, or what will be calculated and how long it takes
 moldsolve run part.yaml
 moldsolve query results/part.json warpage_um --top 5
+moldsolve picture results/part.json warpage_um
 moldsolve run part.yaml --set melt_C=230
 moldsolve compare results/part.json results/part_melt230.json
+moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --best warpage_max_um
 ```
 
 `moldsolve guide` explains the steps in one page, [Case file](docs/case_file.md) every entry.

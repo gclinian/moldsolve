@@ -1,6 +1,6 @@
 # Working with MoldSolve
 
-MoldSolve calculates one injection-moulding cycle in 3-D: filling, packing and cooling, mould temperature, and the warped part with its residual stress. Input: a closed STL surface and a YAML case file. Lengths in mm, temperatures in °C, pressures in MPa; units are in the names (`fill_time_s`, `warpage_max_um`).
+MoldSolve calculates one injection-moulding cycle in 3-D: filling, packing and cooling, mould temperature, and the warped part with its residual stress. Input: a STEP file, or a closed STL surface, and a YAML case file. Lengths in mm, temperatures in °C, pressures in MPa; units are in the names (`fill_time_s`, `warpage_max_um`).
 
 Every command takes `--json`: then standard output holds one JSON object with `"ok": true` or `false`, and nothing else. Exit codes: 0 done, 2 wrong input (all problems are listed, each with its place `at`), 3 the calculation failed.
 
@@ -14,18 +14,20 @@ moldsolve check part.yaml --json              # everything that is wrong, or wha
 moldsolve run part.yaml --json                # results in results/part.json, .html and more
 moldsolve query results/part.json             # which fields there are, with their ranges
 moldsolve query results/part.json warpage_um --top 5
+moldsolve picture results/part.json warpage_um       # a PNG file of it; --section y=0 for a cut
 moldsolve run part.yaml --set melt_C=230 --json                 # a variant: results/part_melt230.json
 moldsolve compare results/part.json results/part_melt230.json --json
+moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --json        # many variants, and which entry changes what
 ```
 
-1. **inspect.** Is the size right? STL files have no unit: if the part is 2.4 "mm" long it was probably drawn in inches (`--unit 25.4`). Look at `outer_faces`: the gate usually ends on one of the smallest.
+1. **inspect.** Is the size right? A STEP file says its unit (reading it needs `pip install "gmsh>=4.15,<5"`). STL files have none: if the part is 2.4 "mm" long it was probably drawn in inches (`--unit 25.4`). Look at `outer_faces`: the gate usually ends on one of the smallest.
 2. **new**, then fill in every `null`. The comments in the draft say what the STL file suggests for gate, cut-off and symmetry.
 3. **check** until it reports no problem. Read `remarks`, `cells_across` and `about_s`.
 4. **run** with few cells first (2 to 4 across the wall, seconds to a minute). See whether the filling, the pressure and the gate make sense. Then run the same case with 8 cells across the wall: `--cell 0.25`.
 5. Trust a number only if it hardly changes from the coarse to the fine grid: `compare` shows it.
-6. **query** instead of reading the big files. The `.html` page is for people: give them its path.
+6. **query** instead of reading the big files. If you can look at images, `picture` shows at a glance where something is. The `.html` page is for people: give them its path.
 
-A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`.
+A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`. `study` does that by itself, does not repeat runs that are there already, and with `--best warpage_max_um --require 'injection_pressure_max_MPa<=80'` names the best one; do it with few cells, then run the best settings with more.
 
 ## What you must not make up
 

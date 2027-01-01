@@ -199,6 +199,91 @@ def test_schema_describes_every_entry(capfd):
     assert s["required"] == ["stl", "cell_mm", "material", "melt_C", "h_wall", "pack_MPa", "eject_s"] and s["properties"]["room_C"]["default"] == 23.0
 
 
+def test_wrong_words_are_answered_in_json_too(capfd):
+    for args, hint in ((("frobnicate",), "query"), (("run",), "case"), (("query", "a.json", "b", "--at", "1,2"), "x,y,z"), (("picture", "a.json", "b", "--section", "q=1"), "axis=mm")):
+        code, said = ask(capfd, *args)
+        assert code == 2 and not said["ok"] and hint in said["problems"][0]["problem"], said
+
+
+def test_study(part, result, capfd, tmp_path):
+    """Two values of two entries: the runs are those of the same changes made by hand, and a second call repeats none of them."""
+    args = ("study", part / "plate.yaml", "--vary", "melt_C=[220.0, 235]", "--vary", "pack_MPa=[[[0, 20], [10, 20]]]", "--jobs", 2, "--threads", 2, "--device", "cpu", "--best", "mean_linear_shrinkage_percent", "--require", "part_mass_g>0.1")
+    code, said = ask(capfd, *args)
+    assert code == 0 and [r["change"] for r in said["rows"]] == [{}, {"melt_C": 235}, {"pack_MPa": [[0, 20], [10, 20]]}]                  # 220 is the value of the case
+    base, hot, low = said["rows"]
+    for r, f in ((base, result), (hot, result.with_name("plate_melt235.json"))):
+        assert r["result"] == str(f) and r["warpage_max_um"] == pytest.approx(json.loads(f.read_text())["warpage_max_um"], rel=1e-3)
+    assert low["mean_linear_shrinkage_percent"] > base["mean_linear_shrinkage_percent"]
+    assert said["best"] == min(said["rows"], key=lambda r: r["mean_linear_shrinkage_percent"])
+    moved = said["effect"]["pack_MPa"]["mean_linear_shrinkage_percent"]
+    assert (moved["from"], moved["to"]) == (base["mean_linear_shrinkage_percent"], low["mean_linear_shrinkage_percent"]) and json.loads((part / "results/plate_study.json").read_text())["rows"] == said["rows"]
+    stamps = [os.stat(r["result"]).st_mtime_ns for r in said["rows"]]
+    assert ask(capfd, *args)[1]["rows"] == said["rows"] and stamps == [os.stat(r["result"]).st_mtime_ns for r in said["rows"]]
+    # all that is wrong comes before the first run
+    code, said = ask(capfd, "study", part / "plate.yaml", "--vary", "melt_C=[220, 20]", "--vary", "wall=[1]")
+    assert code == 2 and len(said["problems"]) == 2 and "melt_C" in said["problems"][0]["problem"] and said["problems"][1]["at"] == "wall"
+    for more, hint in (("--best warpage", "no result"), ("--require warpage_max_um=3", "<=80")):
+        code, said = ask(capfd, "study", part / "plate.yaml", "--vary", "melt_C=[221]", *more.split())
+        assert code == 2 and hint in said["problems"][0]["problem"]
+
+
+def test_combinations_of_a_study():
+    from moldsolve.study import variants
+    v = {"a": [1, 2], "b": [3, 4, 5]}
+    assert variants(v) == [{}, {"a": 1}, {"a": 2}, {"b": 3}, {"b": 4}, {"b": 5}] and len(variants(v, full=True)) == 6 and {"a": 2, "b": 4} in variants(v, full=True)
+
+
+def test_what_a_picture_shows():
+    """Values on the outside of a part with a step, from several sides, against the cells that one sees there."""
+    from moldsolve.picture import VIEWS, _seen
+    part = np.ones((5, 4, 3), bool)
+    part[3:, :, 2] = False
+    cell = np.where(part, np.arange(part.size).reshape(part.shape), np.nan)
+    h = np.array([2.0, 1.0, 1.5])
+    place = np.stack(np.meshgrid(*[np.arange(n + 1) for n in part.shape], indexing="ij"), -1) * h
+    from_z = np.where(part[:, :, 2], cell[:, :, 2], cell[:, :, 1])
+    for view, want, size in (("z", from_z.T, h[:2]), ("-z", cell[::-1, :, 0].T, h[:2]), ("x", np.where(part[2:3, :, 2:] & (np.arange(3) == 2), cell[2:3, :, :], cell[4:5, :, :])[0].T, h[1:]), ("-y", cell[:, 0].T, h[[0, 2]])):
+        v, bright, line, frame, axes = _seen(part, cell, None, place, VIEWS[view], 400)
+        n = want.shape[::-1]
+        assert frame[1] - frame[0] == pytest.approx(n[0] * size[0], rel=0.01) and frame[3] - frame[2] == pytest.approx(n[1] * size[1], rel=0.01)
+        px = (frame[1] - frame[0]) / v.shape[1]
+        i, j = (((np.arange(m) + 0.5) * s / px).astype(int) for m, s in zip(n, size))
+        assert np.array_equal(v[np.ix_(j, i)], want, equal_nan=True), view
+    v, bright, line, frame, _ = _seen(part, cell, None, place, VIEWS["above"], 400)
+    shown = set(np.unique(v[np.isfinite(v)]).astype(int))
+    outside = {int(cell[tuple(c)]) for c in np.argwhere(part) if c[0] == 0 or c[1] == 0 or c[2] == 2 or (c[0] >= 3 and c[2] == 1)}
+    assert shown <= outside and len(outside - shown) <= 4 and 0.3 < np.isfinite(bright).mean() < 0.9            # a few lie behind the step
+    # values and places at the corners: a linear field on a part that is bent
+    f = place @ [1.0, 2.0, 3.0]
+    bent = place + np.stack([0 * f, 0 * f, 0.05 * place[..., 0] ** 2], -1)
+    v, *_, frame, axes = _seen(part, None, f, bent, VIEWS["-y"], 400)
+    y, x = np.nonzero(np.isfinite(v))
+    px = (frame[1] - frame[0]) / v.shape[1]
+    X, Z = frame[0] + (x + 0.5) * px, frame[2] + (y + 0.5) * px
+    assert np.abs(v[y, x] - (X + 3 * (Z - 0.05 * X**2))).max() < 0.25                # the patches between corners are straight
+
+
+def test_pictures_of_a_run(part, result, capfd, tmp_path):
+    from matplotlib.image import imread
+    from moldsolve.picture import _whole
+    from moldsolve.query import Result
+    code, said = ask(capfd, "picture", result, "warpage_z_um")
+    shot = imread(said["picture"])
+    assert code == 0 and list(shot.shape[1::-1]) == said["pixels"] and said["picture"].endswith("plate_warpage_z_um.png") and said["colours_from"] == -said["colours_to"] and "times larger" in said["notes"][0]
+    assert 0.1 < (np.ptp(shot[..., :3], axis=-1) > 0.05).mean() < 0.9
+    low, high = (ask(capfd, "picture", result, "fill_time_s", "-o", tmp_path / f"{n}.png", "--section", f"z={z}", "--limits", 0, 1)[1] for n, z in (("a", 0.1), ("b", 1.9)))
+    assert high["colours_to"] == 1 and low["pixels"] != high["pixels"] and "z = 0.125 mm" in low["notes"][0]             # the tab is only in the lower one
+    for more, hint in (("--view top", "above, below"), ("--section z=9", "reaches from 0 to 2 mm")):
+        code, said = ask(capfd, "picture", result, "fill_time_s", *more.split())
+        assert code == 2 and hint in said["problems"][0]["problem"]
+    # the half behind the plane of symmetry
+    r = Result(result)
+    for field, sign in (("warpage_z_um", 1), ("warpage_y_um", -1)):
+        p, _, corner, move, o, h = _whole(r, field)
+        assert p.shape[1] == 8 and o[1] == -4 and np.allclose(corner, sign * corner[:, ::-1], equal_nan=True) and np.allclose(move[:, ::-1, :, 1], -move[..., 1])
+        assert np.nanmax(corner) == pytest.approx(1e3 * np.nanmax(move[..., "xyz".index(field[8])]))
+
+
 def test_materials_are_what_they_are_said_to_be(capfd):
     """`complete` must mean that all the laws can be built, and only then."""
     from moldsolve import crystal, pvt, viscoelastic
@@ -242,7 +327,7 @@ def test_tools_for_agents(part, result):
     async def work():
         async with Client(StdioServerParameters(command=sys.executable, args=["-m", "moldsolve", "mcp"], env=dict(os.environ))) as c:
             tools = {t.name: t for t in (await c.list_tools()).tools}
-            assert {"guide", "inspect_part", "new_case", "check_case", "start_run", "run_status", "query_result", "compare_results"} <= set(tools) and all(t.description for t in tools.values())
+            assert {"guide", "inspect_part", "new_case", "check_case", "start_run", "start_study", "run_status", "query_result", "show_result", "compare_results"} <= set(tools) and all(t.description for t in tools.values())
 
             async def call(tool, **k):
                 return json.loads((await c.call_tool(tool, k)).content[0].text)
@@ -258,8 +343,13 @@ def test_tools_for_agents(part, result):
                     break
             assert s["state"] == "done" and s["name"] == "low"
             mine = next(f for f in s["files"] if f.endswith(".json"))
+            r = await call("start_study", case=case, vary={"melt_C": [235]}, best="warpage_max_um")
+            s = await call("run_status", run=r["run"], wait_s=50)
+            assert r["runs"] == 2 and s["state"] == "done" and len(s["rows"]) == 2 and s["best"]
             q = await call("query_result", result=mine, field="pressure_at_solidification_MPa", line=[[-1, 0, 1], [24, 0, 1]], points=6)
             assert len(q["values"]) == 6
+            said, image = (await c.call_tool("show_result", {"result": mine, "field": "fill_time_s", "section": {"y": 0}})).content
+            assert json.loads(said.text)["unit"] == "s" and image.type == "image" and image.mime_type == "image/png"
             q = await call("compare_results", results=[str(result), mine])
             assert q["different_input"] == {"pack_MPa": [[[0, 40], [10, 40]], [[0, 20], [10, 20]]]} and q["results"]["mean_linear_shrinkage_percent"]["change"] > 0
     asyncio.run(work())

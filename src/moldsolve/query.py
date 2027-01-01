@@ -198,7 +198,7 @@ def compare(*paths) -> dict:
     cases = [_flat(r.get("case", {})) for r in runs]
     row = lambda rows, k: [r.get(k) for r in rows]
     inputs = {k: row(cases, k) for k in dict.fromkeys(k for c in cases for k in c) if k != "name" and any(c.get(k) != cases[0].get(k) for c in cases)}
-    numbers = [_flat({k: v for k, v in r.items() if k not in ("case", "history", "remarks", "name", "device", "wall_time_s", "air_traps", "grid", "modelled_fraction", "voxel_volume_ratio")} | {"air_traps": len(r["air_traps"])}) for r in runs]
+    numbers = [_flat({k: v for k, v in r.items() if k not in ("case", "history", "remarks", "name", "fingerprint", "device", "wall_time_s", "air_traps", "grid", "modelled_fraction", "voxel_volume_ratio")} | {"air_traps": len(r["air_traps"])}) for r in runs]
     numbers = [{k: v for k, v in r.items() if not isinstance(v, list)} for r in numbers]
     out, same = {}, []
     for k in dict.fromkeys(k for r in numbers for k in r):

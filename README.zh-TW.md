@@ -1,6 +1,6 @@
 # MoldSolve
 
-開源、GPU 加速的三維射出成型模擬：**充填 → 保壓與冷卻（含結晶）→ 翹曲與殘留應力**，並可計算模具與冷卻水道的溫度。輸入 STL，輸出可直接用瀏覽器開啟的結果頁。筆電或 NVIDIA GPU 都能跑。
+開源、GPU 加速的三維射出成型模擬：**充填 → 保壓與冷卻（含結晶）→ 翹曲與殘留應力**，並可計算模具與冷卻水道的溫度。輸入 STL 或 STEP，輸出可直接用瀏覽器開啟的結果頁。筆電或 NVIDIA GPU 都能跑。
 
 [English](README.md)。其他文件目前只有英文：[方法](docs/method.md)、[設定檔](docs/case_file.md)、[和實驗比較](docs/validation.md)、[速度](docs/performance.md)、[變更紀錄](CHANGELOG.md)。
 
@@ -45,7 +45,7 @@ Python 3.12 以上，只在 Linux 上測試過。有 NVIDIA GPU（Turing 以後�
 ```bash
 git clone https://github.com/gclinian/moldsolve && cd moldsolve
 python -m venv .venv && . .venv/bin/activate
-pip install -e .
+pip install -e .               # 要讀 STEP 檔：pip install -e ".[step]"
 ```
 
 ## 執行範例
@@ -57,7 +57,7 @@ moldsolve run examples/tray/case.yaml            # 幾秒；第一次要編譯�
 
 用瀏覽器開啟 `examples/tray/results/tray.html`。範例的格子很粗，只示範流程；`--cell 0.25` 讓壁厚有 8 格。`cooled.yaml` 是同一個零件改用冷卻水道，`hdpe.yaml` 改用聚乙烯。
 
-模擬自己的零件，需要含澆口的 STL：
+模擬自己的零件，需要含澆口的 STL 或 STEP 檔：
 
 ```bash
 moldsolve inspect part.stl             # 尺寸、壁厚、對稱面、可能的澆口位置、建議的格子大小
@@ -65,8 +65,10 @@ moldsolve new part.stl                 # 產生 part.yaml，要自己決定的�
 moldsolve check part.yaml              # 列出所有問題；沒有問題就說明會算什麼、大約多久
 moldsolve run part.yaml
 moldsolve query results/part.json warpage_um --top 5
+moldsolve picture results/part.json warpage_um
 moldsolve run part.yaml --set melt_C=230
 moldsolve compare results/part.json results/part_melt230.json
+moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --best warpage_max_um
 ```
 
 `moldsolve guide` 用一頁說明步驟，[設定檔](docs/case_file.md)說明每一個項目。

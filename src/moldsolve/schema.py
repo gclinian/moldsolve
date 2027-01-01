@@ -53,8 +53,8 @@ CHANNEL = _object("straight cooling channel(s) through the whole mould; give flo
 })
 CASE = _object("One injection-moulding run. Lengths in mm, temperatures in C, pressures in MPa. Paths are relative to the case file.", {
     "name": {"type": "string", "description": "of the result files; by default the name of the case file", "default": None},
-    "stl": {"type": ["string", "array"], "items": {"type": "string"}, "description": "closed surface of the part with its gate, one file or a list; closed shells may overlap", "default": REQUIRED},
-    "stl_unit_mm": _number("length of one unit of the STL file in mm (25.4 for inches)", 1.0, exclusiveMinimum=0),
+    "stl": {"type": ["string", "array"], "items": {"type": "string"}, "description": "closed surface of the part with its gate, STL or STEP (with Gmsh), one file or a list; closed shells may overlap", "default": REQUIRED},
+    "stl_unit_mm": _number("length of one unit of the STL file in mm (25.4 for inches); not for STEP files", 1.0, exclusiveMinimum=0),
     "cell_mm": {"type": ["number", "array"], "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 3, "maxItems": 3, "exclusiveMinimum": 0, "default": REQUIRED,
                 "description": "cell size, one number or [x, y, z]. 4 cells across the thinnest wall for a usable result, 8 for a good one"},
     "symmetry_mm": {"type": "object", "properties": {a: {"type": "number"} for a in "xyz"}, "additionalProperties": False, "required": [], "default": {}, "description": "planes of symmetry, e.g. {y: 0.0}: only the part above the plane is modelled, results are for the whole part"},
@@ -99,6 +99,7 @@ CASE = _object("One injection-moulding run. Lengths in mm, temperatures in C, pr
 RESULTS = {             # name in the summary: (unit, meaning)
     "name": ("", "of the case"),
     "case": ("", "the entries of the case file, with the changes made for this run"),
+    "fingerprint": ("", "the same for two runs only if case, files and version of the program are the same"),
     "device": ("", "what it was calculated on"),
     "grid": ("cells", "size of the box of cells around the modelled part"),
     "cell_mm": ("mm", "size of a cell after fitting the grid to the part"),

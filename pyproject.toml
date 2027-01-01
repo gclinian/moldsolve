@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 keywords = ["injection moulding", "mold flow", "polymer processing", "CFD", "residual stress", "warpage", "crystallisation", "Warp", "GPU"]
 classifiers = ["Development Status :: 3 - Alpha", "Intended Audience :: Science/Research", "Programming Language :: Python :: 3", "Topic :: Scientific/Engineering :: Physics"]
-dependencies = ["numba>=0.61", "numpy", "pyyaml", "scipy", "warp-lang>=1.20,<1.21"]
+dependencies = ["matplotlib>=3.8", "numba>=0.61", "numpy", "pyyaml", "scipy", "warp-lang>=1.20,<1.21"]
 
 [project.scripts]
 moldsolve = "moldsolve.cli:main"
@@ -20,9 +20,11 @@ moldsolve = "moldsolve.cli:main"
 [project.optional-dependencies]
 # The commands as tools for AI agents: moldsolve mcp
 mcp = ["mcp>=2.4,<3"]
+# Parts from STEP, IGES and BREP files
+step = ["gmsh>=4.15,<5"]
 # The older solvers in moldsolve.reference, which the tests compare with. jax-fem does not declare what it imports, so that is listed here.
 reference = ["jax>=0.12,<0.13", "jax-fem==0.1.0", "pyamg>=5.3", "gmsh>=4.15,<5", "meshio>=5.3", "fenics-basix>=0.10", "pyfiglet>=1"]
-dev = ["pytest", "matplotlib", "mcp>=2.4,<3"]
+dev = ["pytest", "mcp>=2.4,<3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

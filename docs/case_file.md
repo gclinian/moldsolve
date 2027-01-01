@@ -6,7 +6,7 @@
 
 | Entry | Meaning |
 |---|---|
-| `stl`, `stl_unit_mm` | closed surface of the part, including its gate (and its runner, if it is to be modelled); one file or a list; several overlapping closed shells are allowed |
+| `stl`, `stl_unit_mm` | closed surface of the part, including its gate (and its runner, if it is to be modelled); one file or a list; several overlapping closed shells are allowed. STL, or STEP, IGES and BREP with `pip install -e ".[step]"` (Gmsh); those have their unit in the file, and round faces are divided until the volume is right within 0.1 % |
 | `cell_mm` | cell size, one number or `[x, y, z]` |
 | `symmetry_mm` | e.g. `{y: 0.0}`: model only the part above this plane |
 | `gate` **or** `gates` | where the melt enters, one [region](#regions) or a list of them. Put it at the far end of the gate land, not at the part itself |
@@ -58,6 +58,15 @@
 
 The `.vtu` and `.vtr` files open in ParaView.
 
+`moldsolve study` runs many variants:
+
+```bash
+moldsolve study part.yaml --vary melt_C=[220,240] --vary "pack_MPa=[[[0,40],[8,40]],[[0,60],[8,60]]]"        # one entry at a time
+moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --full --best warpage_max_um --require "injection_pressure_max_MPa<=80"
+```
+
+It writes `<name>_study.json` with a table of all runs, by how much each entry moves each result, and the best run. On a CPU several runs go on at the same time. A run that is there already with the same input is not repeated.
+
 Without a viewer, `moldsolve query` answers questions about a result, and `moldsolve schema --results` says what each number means:
 
 ```bash
@@ -66,6 +75,14 @@ moldsolve query results/part.json solid_after_s --above 20          # where it i
 moldsolve query results/part.json warpage_z_um --line 0,0,0 60,0,0 --points 13
 moldsolve query results/part.json fill_time_s --at 30,0,2
 moldsolve query results/part.json --history gate_pressure_MPa
+```
+
+`moldsolve picture` draws a field as a PNG file, for reports: the part from above and below, warpage and displacement in the changed shape, or a cut.
+
+```bash
+moldsolve picture results/part.json fill_time_s
+moldsolve picture results/part.json warpage_z_um --view above --exaggerate 50
+moldsolve picture results/part.json solid_after_s --section y=0 --limits 0 20 -o cut.png
 ```
 
 ## Material files

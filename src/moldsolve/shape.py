@@ -31,6 +31,16 @@ def read_stl(path, unit: float = 1e-3) -> np.ndarray:
     return t * unit
 
 
+def read_surface(path, unit: float = 1e-3) -> np.ndarray:
+    """Triangles of an STL file, or of the solids in a CAD file (STEP, IGES, BREP), which has a unit of its own."""
+    from .cad import SUFFIXES, read_cad
+    if Path(path).suffix.lower() not in SUFFIXES:
+        return read_stl(path, unit)
+    if abs(unit / 1e-3 - 1) > 1e-9:
+        raise ValueError(f"{path}: a CAD file knows its own unit, so leave out the unit (stl_unit_mm, --unit)")
+    return read_cad(path)
+
+
 def write_stl(path, triangles, unit: float = 1e-3) -> None:
     out = np.zeros(len(triangles), RECORD)
     out["corners"] = np.asarray(triangles) / unit

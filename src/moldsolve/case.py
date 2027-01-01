@@ -5,7 +5,9 @@ What a file may contain is in schema.py, and examples/ has commented ones. Lengt
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import re
 import time
 from functools import partial
 from pathlib import Path
@@ -40,6 +42,33 @@ def changed(doc: dict, change: dict) -> dict:
         except (KeyError, IndexError, TypeError):
             raise CaseError([{"at": where, "problem": "cannot be set: there is no such place in the case"}]) from None
     return doc
+
+
+def named(path, change: dict) -> dict:
+    """The changes with a name for the results, if they have none: it says what was changed, so that they do not overwrite those of the case as it is."""
+    if not change or "name" in change:
+        return change
+    try:
+        own = yaml.safe_load(Path(path).read_text()).get("name")
+    except (OSError, AttributeError, yaml.YAMLError):
+        own = None                                                  # load_case says what is wrong
+    tag = "_".join(re.sub(r"_(C|MPa|s|mm|cm3_s)$", "", k.split(".")[-1]) + re.sub(r"[^\w.+-]+", "-", json.dumps(v)).strip("-") for k, v in change.items())
+    return change | {"name": f"{own or Path(path).stem}_{tag}"[:100]}
+
+
+def fingerprint(c: dict) -> str:
+    """Of all that decides the result of a loaded case: its entries, the contents of its files, and the version of the program."""
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        v = version("moldsolve")
+    except PackageNotFoundError:
+        v = "?"
+    plain = lambda x: {k: plain(y) for k, y in x.items()} if isinstance(x, dict) else [plain(y) for y in x] if isinstance(x, (list, tuple)) else int(x) if isinstance(x, float) and x.is_integer() else x      # 220.0 is 220
+    h = hashlib.sha256(json.dumps([v, {k: plain(x) for k, x in c["given"].items() if k not in ("name", "output") and x is not None}], sort_keys=True, default=str).encode())
+    for f in [*c["stl"], *(r["stl"] for k in ("gates", "cut_off", "wall_regions") for r in c[k] if r.get("stl")), c["material"], *((c["cooling"] or {}).get(k) for k in ("steel", "coolant"))]:
+        if f:
+            h.update(hashlib.sha256(Path(f).read_bytes()).digest())
+    return h.hexdigest()[:16]
 
 
 def load_case(path, output=None, change: dict | None = None) -> dict:
@@ -153,7 +182,7 @@ def _region(v: shape.Voxels, r: dict, unit=1e-3):
     if r.get("box") is not None:
         m = v.select(box=np.array(r["box"], float) * 1e-3)
     elif r.get("stl") is not None:
-        m = shape.winding(shape.read_stl(r["stl"], unit), *v.centres()) > 0
+        m = shape.winding(shape.read_surface(r["stl"], unit), *v.centres()) > 0
     else:
         m = v.select(sphere=(np.array(r["centre"], float) * 1e-3, float(r["radius"]) * 1e-3))
     m = m & v.part
@@ -168,7 +197,7 @@ def mesh(c: dict):
     """Voxels of a case, its gate cells, the cells that remain after the gate is cut off, and remarks on the resolution."""
     from scipy import ndimage
     unit = c["stl_unit_mm"] * 1e-3
-    v = shape.voxelise(np.concatenate([shape.read_stl(f, unit) for f in c["stl"]]), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()})
+    v = shape.voxelise(np.concatenate([shape.read_surface(f, unit) for f in c["stl"]]), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()})
     remarks, (label, n) = [], ndimage.label(v.part)
     gate = np.logical_or.reduce([_region(v, x, unit) for x in c["gates"]])
     if n > 1:                                                       # cells that touch only along an edge do not exchange melt
@@ -354,7 +383,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     velocity = np.where(cavity[..., None], box(fr.speed), 0.0)
     traps = [t for t in results.air_traps(cavity, nan(fr.fill_time), g, v.origin)]
     clamp = share // (2 if g.sym[4] or g.sym[5] else 1)             # a plane of symmetry normal to z does not add area
-    out = {"name": c["name"], "case": c["given"], "device": dev.name, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
+    out = {"name": c["name"], "case": c["given"], "fingerprint": fingerprint(c), "device": dev.name, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
            "status": fr.status, "filled": float(hf["fraction"][-1]), "fill_time_s": t_fill, "switch_over_s": F.t_switch, "pressure_at_95pct_filled_MPa": float(np.interp(0.95, hf["fraction"], hf["p_gate"]) / 1e6),
            "injection_pressure_max_MPa": float(hf["p_gate"].max() / 1e6), "coldest_during_filling_C": float(hf["T_min"].min() - C0), "shear_rate_max_1_s": float(hf["rate_max"].max()),
            "shear_stress_99_9pct_MPa": float(np.nanpercentile(nan(fr.peak_stress), 99.9) / 1e6), "air_traps": [{"at_mm": [1e3 * x for x in t.at], "closes_s": t.time} for t in traps[:20]]}

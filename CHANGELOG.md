@@ -2,7 +2,10 @@
 
 ## Not released yet
 
-- **Commands for scripts and AI agents**: `moldsolve inspect` (size, walls, possible gates, symmetry, cell sizes of an STL file), `new` (draft of a case file), `check` (all problems at once, or what will be calculated and how long it takes), `query` (values at places, along lines, extremes, regions, curves over time), `compare`, `materials`, `schema`, `guide`; `run` with `--set` for variants. All with `--json` and fixed exit codes. The same as tools over the Model Context Protocol: `moldsolve mcp`, extra `[mcp]`. `python -m moldsolve case.yaml` still works.
+- **Commands for scripts and AI agents**: `moldsolve inspect` (size, walls, possible gates, symmetry, cell sizes of an STL file), `new` (draft of a case file), `check` (all problems at once, or what will be calculated and how long it takes), `query` (values at places, along lines, extremes, regions, curves over time), `picture`, `compare`, `materials`, `schema`, `guide`; `run` with `--set` for variants, `study`. All with `--json` and fixed exit codes. The same as tools over the Model Context Protocol: `moldsolve mcp`, extra `[mcp]`. `python -m moldsolve case.yaml` still works.
+- **Studies**: `moldsolve study` runs a case with several values of some entries, several at a time on a CPU, one entry at a time or every combination; it says which entry changes what, and which run is best under given limits. Runs that are there already are not repeated. A summary has a `fingerprint` of its input for this.
+- **STEP files** (also IGES and BREP) can take the place of STL files, with the extra `[step]` (Gmsh). Their unit is read from the file.
+- **Pictures**: `moldsolve picture` draws a field as a PNG file, from outside, in the warped shape or as a cut. Over MCP the agent gets the image itself. Needs Matplotlib, which is installed with the package.
 - Material files are part of the package (`src/moldsolve/data/`, before `data/materials/`), and a case file names them without a path: `material: ps_678e`.
 - A run with `--cell` no longer overwrites the results of the case as it is: they are named `..._cell0.25`.
 - `null` in a case file is the same as leaving the entry out; a required entry that is `null` is now an error.

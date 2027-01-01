@@ -15,6 +15,16 @@ from typing import Any
 _runs: dict[str, dict] = {}
 
 
+def _start(case, *args) -> str:
+    """Begin a command in the background; the id under which run_status knows it."""
+    number = f"run{len(_runs) + 1}"
+    place = Path(tempfile.mkdtemp(prefix=f"moldsolve-{number}-"))
+    with open(place / "answer.json", "w") as out, open(place / "log.txt", "w") as err:
+        p = subprocess.Popen(_command(*args), stdout=out, stderr=err, stdin=subprocess.DEVNULL)
+    _runs[number] = {"process": p, "place": place, "began": time.time(), "case": case}
+    return number
+
+
 def _command(*args) -> list[str]:
     return [sys.executable, "-m", "moldsolve", *map(str, args), "--json"]
 
@@ -41,11 +51,11 @@ def _options(**k) -> list[str]:
 
 def build():
     """The server, not yet running."""
-    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver import Image, MCPServer
 
     from .cli import answer  # noqa: F401  the commands must import
-    server = MCPServer("moldsolve", instructions="Injection-moulding simulation: filling, packing, mould temperature, warpage, residual stress. Read `guide` first. Usual order: inspect_part, new_case, check_case, start_run, run_status, "
-                       "query_result, compare_results. Paths are those of the machine on which this server runs; better give them in full. Lengths mm, temperatures C, pressures MPa.")
+    server = MCPServer("moldsolve", instructions="Injection-moulding simulation: filling, packing, mould temperature, warpage, residual stress. Read `guide` first. Usual order: inspect_part, new_case, check_case, start_run or start_study, run_status, "
+                       "query_result, show_result, compare_results. Paths are those of the machine on which this server runs; better give them in full. Lengths mm, temperatures C, pressures MPa.")
     tool = server.tool(structured_output=False)
 
     @tool
@@ -65,7 +75,7 @@ def build():
 
     @tool
     def inspect_part(stl: str, unit_mm: float = 1.0) -> dict[str, Any]:
-        """Size, volume, wall thickness, outer faces (where a gate may be), planes of symmetry and useful cell sizes of a closed STL surface. unit_mm: length of one unit of the file, 25.4 for inches."""
+        """Size, volume, wall thickness, outer faces (where a gate may be), planes of symmetry and useful cell sizes of a part. stl: a STEP file, or a closed STL surface. unit_mm: length of one unit of an STL file, 25.4 for inches."""
         return _ask("inspect", stl, "--unit", unit_mm)
 
     @tool
@@ -86,12 +96,21 @@ def build():
         known = _ask("check", case, *_sets(change), *_options(name=name))
         if not known["ok"]:
             return known
-        number = f"run{len(_runs) + 1}"
-        place = Path(tempfile.mkdtemp(prefix=f"moldsolve-{number}-"))
-        with open(place / "answer.json", "w") as out, open(place / "log.txt", "w") as err:
-            p = subprocess.Popen(_command("run", case, *_sets(change), *_options(name=name, output=output, device=device, threads=threads)), stdout=out, stderr=err, stdin=subprocess.DEVNULL)
-        _runs[number] = {"process": p, "place": place, "began": time.time(), "case": case}
+        number = _start(case, "run", case, *_sets(change), *_options(name=name, output=output, device=device, threads=threads))
         return {"ok": True, "run": number, "cells": known["cells"], "about_s": known["about_s"], "remarks": known["remarks"]}
+
+    @tool
+    def start_study(case: str, vary: dict[str, list[Any]], full: bool = False, change: dict[str, Any] | None = None, best: str | None = None, require: list[str] | None = None, jobs: int | None = None, device: str | None = None, output: str | None = None) -> dict[str, Any]:
+        """Run a case with several values of some entries, in the background; run_status then gives a table of results, and which entry changes what. vary: {"melt_C": [220, 230], "pack_MPa": [[[0, 40], [8, 40]], [[0, 60], [8, 60]]]}.
+        One entry at a time, or with full=True every combination. change: for all runs. best: the result to be lowest, e.g. "warpage_max_um" ("-name": highest), among runs that meet `require`, e.g. ["injection_pressure_max_MPa<=80"].
+        jobs: runs at the same time. Runs that exist already are not repeated, so a stopped study goes on where it was."""
+        known = _ask("check", case, *_sets(change))
+        if not known["ok"]:
+            return known
+        from .study import variants
+        args = [x for k, v in vary.items() for x in ("--vary", f"{k}={json.dumps(v)}")] + ["--full"] * full + _sets(change) + ([f"--best={best}"] if best else []) + [f"--require={r}" for r in require or []]
+        n = len(variants({k: v if isinstance(v, list) else [v] for k, v in vary.items()}, full))
+        return {"ok": True, "run": _start(case, "study", case, *args, *_options(jobs=jobs, device=device, output=output)), "runs": n, "about_s_for_one_run_alone": known["about_s"], "remarks": known["remarks"]}
 
     @tool
     def run_status(run: str, wait_s: float = 20.0) -> dict[str, Any]:
@@ -128,6 +147,14 @@ def build():
                 args += [f"--{n}", *(f" {_place(p)}" for p in pair)]                    # the space keeps a minus sign from looking like an option
         args += _options(points=points, top=highest, bottom=lowest) + [f"--{n}={v}" for n, v in (("above", above), ("below", below)) if v is not None]
         return _ask(*args, *(["--history", *[history] * (history != "list")] if history is not None else []))
+
+    @tool
+    def show_result(result: str, field: str, section: dict[str, float] | None = None, view: list[str] | None = None, exaggerate: float | None = None, limits: list[float] | None = None, output: str | None = None) -> list[Any]:
+        """A picture (PNG) of a field of a finished run: the part in colour from above and from below; for warpage and displacement in its changed shape, drawn larger than it is. section {"y": 0} or {"z": 1.5}: a cut at this place in mm
+        instead. view: other directions, of above, below, x, -x, y, -y, z, -z, or "1,1,1" to the viewer. limits [low, high] of the colours, to compare runs. output: path of the file, by default next to the results."""
+        args = ["picture", result, field] + [f"--view={v}" for v in view or []] + [x for k, v in (section or {}).items() for x in ("--section", f"{k}={v}")] + _options(exaggerate=exaggerate, output=output)
+        said = _ask(*args, *(["--limits", *(f" {v}" for v in limits)] if limits else []))
+        return [said, Image(path=said["picture"])] if said["ok"] else [said]
 
     @tool
     def compare_results(results: list[str]) -> dict[str, Any]:

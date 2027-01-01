@@ -9,6 +9,7 @@ import yaml
 from scipy import ndimage
 
 from . import case, shape
+from .cad import SUFFIXES
 from .materials import load_yaml, overview, thermal
 from .pvt import tait_from_yaml
 
@@ -29,7 +30,7 @@ def seconds(cells: int) -> dict:
 
 def _triangles(stl, unit_mm):
     files = [stl] if isinstance(stl, (str, Path)) else stl
-    return np.concatenate([shape.read_stl(f, unit_mm * 1e-3) for f in files])
+    return np.concatenate([shape.read_surface(f, unit_mm * 1e-3) for f in files])
 
 
 def _open_edges(t) -> int:
@@ -152,7 +153,7 @@ def draft(stl, unit_mm: float = 1.0, entries: dict | None = None, where=None) ->
         (lo if high else hi)[ax] = float(f"{lo[ax] - 1.5 * first['cell_mm'] if high else hi[ax] + 1.5 * first['cell_mm']:.5g}")
         faces.append(f"#   {f['side']}, {f['area_mm2']:g} mm2, same section up to {f['side'][0]} = {far:g}:  {_yaml({'box': [lo, hi]})}")
         land = land or whole
-    lines = [("stl", files[0] if len(files) == 1 else files, f"{size} mm, {s['volume_cm3']:g} cm3. Not its real size? Then set stl_unit_mm")]
+    lines = [("stl", files[0] if len(files) == 1 else files, f"{size} mm, {s['volume_cm3']:g} cm3" + ("" if Path(files[0]).suffix.lower() in SUFFIXES else ". Not its real size? Then set stl_unit_mm"))]
     if unit_mm != 1:
         lines.append(("stl_unit_mm", unit_mm, ""))
     lines += [("cell_mm", first["cell_mm"], f"4 cells across the thin walls, about {first['cells']:,} cells; {last['cell_mm']} for 8 cells and a good result"),
