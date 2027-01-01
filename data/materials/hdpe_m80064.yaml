@@ -1,0 +1,51 @@
+# High-density polyethylene for injection moulding: Sabic M80064, with crystallisation kinetics.
+# Krebelj, Krebelj, Halilovic, Mole, "Modeling injection molding of high-density polyethylene with crystallization in open-source software", Polymers 13(1), 138 (2021),
+# 10.3390/polym13010138 (CC BY 4.0), and the case files that the authors published with it (GPL-3.0, 10.5281/zenodo.4308529, tutorials/fim_01_03/fim_01_03_B_04_09/constant).
+# The authors took the p-v-T and viscosity coefficients from the Moldflow database of 2012 and corrected the viscosity with rotational rheometry.
+name: HDPE_Sabic_M80064
+synthetic: false
+params:
+  b1L: {value: 1.274e-3, unit: m^3/kg,   source: "10.3390/polym13010138", locator: "Table 2", note: "melt"}
+  b2L: {value: 1.026e-6, unit: m^3/kg/K, source: "10.3390/polym13010138", locator: "Table 2", note: "melt"}
+  b3L: {value: 9.263e7,  unit: Pa,       source: "10.3390/polym13010138", locator: "Table 2", note: "melt"}
+  b4L: {value: 4.941e-3, unit: 1/K,      source: "10.3390/polym13010138", locator: "Table 2", note: "melt"}
+  b1S: {value: 1.075e-3, unit: m^3/kg,   source: "10.3390/polym13010138", locator: "Table 2", note: "solid"}
+  b2S: {value: 2.077e-7, unit: m^3/kg/K, source: "10.3390/polym13010138", locator: "Table 2", note: "solid"}
+  b3S: {value: 3.324e8,  unit: Pa,       source: "10.3390/polym13010138", locator: "Table 2", note: "solid"}
+  b4S: {value: 2.46e-6,  unit: 1/K,      source: "10.3390/polym13010138", locator: "Table 2", note: "solid"}
+  b5:  {value: 414.5,    unit: K,        source: "10.3390/polym13010138", locator: "Table 2", note: "the case file has 414.15"}
+  b6:  {value: 1.543e-7, unit: K/Pa,     source: "10.3390/polym13010138", locator: "Table 2", note: ""}
+  # b7 to b9 count only when the crystallisation below is switched off; with it the volume follows from the crystallised share.
+  b7:  {value: 1.872e-4, unit: m^3/kg,   source: "10.3390/polym13010138", locator: "Table 2, corrected", note: "printed as 1.872e-3, which is more than the whole volume of the solid. With 1e-4 the two branches meet within 0.1 % at 50 MPa, so the exponent is a misprint"}
+  b8:  {value: 5.158e-2, unit: 1/K,      source: "10.3390/polym13010138", locator: "Table 2", note: ""}
+  b9:  {value: 1.023e-8, unit: 1/Pa,     source: "10.3390/polym13010138", locator: "Table 2", note: ""}
+  C_tait: {value: 0.0894, unit: "-",     source: "10.3390/polym13010138", locator: "after eq 9", note: ""}
+  cross_n:   {value: 0.394,   unit: "-",  source: "10.3390/polym13010138", locator: "Table 3", note: ""}
+  cross_tau: {value: 6.457e4, unit: Pa,   source: "10.3390/polym13010138", locator: "Table 3", note: ""}
+  cross_D1:  {value: 3.76e15, unit: Pa*s, source: "10.3390/polym13010138", locator: "Table 3", note: ""}
+  cross_D2:  {value: 153.15,  unit: K,    source: "10.3390/polym13010138", locator: "Table 3", note: ""}
+  cross_D3:  {value: 1.543e-7, unit: K/Pa, source: "10.3390/polym13010138", locator: "case file", note: "set equal to b6; Table 3 rounds it to 0.15 K/MPa"}
+  cross_A1:  {value: 33.21,   unit: "-",  source: "10.3390/polym13010138", locator: "Table 3", note: ""}
+  cross_A2:  {value: 51.6,    unit: K,    source: "10.3390/polym13010138", locator: "Table 3", note: ""}
+  k_melt:  {value: 0.272, unit: W/m/K,    source: "10.3390/polym13010138", locator: "Fig. 5, case file kappaTableCr", note: "at 50 MPa, between the values at 20 (0.263) and 80 MPa (0.281). After Dawson et al. 2006, another polyethylene"}
+  k_solid: {value: 0.313, unit: W/m/K,    source: "10.3390/polym13010138", locator: "Fig. 5, case file kappaTableCr", note: "at 50 MPa, between 0.304 and 0.323"}
+  G_solid: {value: 2.0e8, unit: Pa,       source: "10.3390/polym13010138", locator: "after eq 21", note: "shear modulus of the solid, constant"}
+crystallisation:            # eq 1-6: Schneider's equations
+  growth: mandelkern
+  G0:   {value: 1.0e3,  unit: m/s,    source: "10.3390/polym13010138", locator: "Table 1", note: ""}
+  ED:   {value: 2.93e4, unit: J/mol,  source: "10.3390/polym13010138", locator: "Table 1", note: ""}
+  C3:   {value: 265.0,  unit: K,      source: "10.3390/polym13010138", locator: "Table 1", note: ""}
+  Tm0:  {value: 419.0,  unit: K,      source: "10.3390/polym13010138", locator: "Table 1", note: ""}
+  N0:   {value: 1.0e8,  unit: 1/m^3,  source: "10.3390/polym13010138", locator: "Table 1", note: "printed with the unit m^3"}
+  dT0:  {value: 2.5,    unit: K,      source: "10.3390/polym13010138", locator: "Table 1", note: ""}
+  slow: {value: 1.5,    unit: "-",    source: "10.3390/polym13010138", locator: "Table 1, r_c", note: "the case file has 2"}
+  thick_f: {value: 1000.0, unit: "-", source: "10.3390/polym13010138", locator: "Table 4", note: "eq 22"}
+  thick_h: {value: 0.2,    unit: "-", source: "10.3390/polym13010138", locator: "Table 4", note: ""}
+  thick_m: {value: 2.0,    unit: "-", source: "10.3390/polym13010138", locator: "Table 4", note: ""}
+  thick_most: {value: 0.66, unit: "-", source: "10.3390/polym13010138", locator: "case file", note: "final crystallinity; eq 22 takes the absolute crystallinity"}
+  solid_at: {value: 0.44, unit: "-",  source: "10.3390/polym13010138", locator: "calculated", note: "crystallised share at which the viscosity at 393 K passes 0.45 MPa s, where the authors let the solid begin (case file solidificationProperties)"}
+table:
+  T_C: [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 250, 260, 270, 280, 290, 300]
+  cp_melt:  {values: [2120, 2151, 2181, 2212, 2243, 2274, 2305, 2335, 2367, 2397, 2428, 2459, 2490, 2521, 2551, 2582, 2613, 2644, 2675, 2705, 2737, 2767, 2798, 2829, 2860, 2891, 2921, 2952, 2983, 3014, 3045], unit: J/kg/K, source: "10.3390/polym13010138", locator: "case file cpTableCr, amorphous; after Gaur and Wunderlich 1981"}
+  cp_solid: {values: [1668, 1709, 1748, 1787, 1824, 1862, 1903, 1951, 2011, 2086, 2179, 2286, 2396, 2495, 2601, 2711, 2824, 2941, 3061, 3148, 3158, 3169, 3179, 3190, 3200, 3211, 3221, 3232, 3242, 3253, 3263], unit: J/kg/K, source: "10.3390/polym13010138", locator: "case file cpTableCr, 66 % crystalline"}
+  latent:   {values: [null, null, 158424, 162723, 166943, 171101, 175164, 179090, 182780, 186146, 188964, 191097, 192413, 193020, 192988, 191999, 190305, 187748, 184346, null, null, null, null, null, null, null, null, null, null, null, null], unit: J/kg, source: "10.3390/polym13010138", locator: "case file hfusTableCr times the final crystallinity of 0.66"}

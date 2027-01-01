@@ -5,10 +5,11 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from scipy.optimize import brentq
 
-from moldsolve.flow3d import Spacing
+from moldsolve.grid import Spacing
 from moldsolve.materials import load_yaml, value
-from moldsolve.pack3d import PULL, pack
+from moldsolve.reference.pack3d import PULL
 from moldsolve.pvt import Linear, tait_from_yaml
 from moldsolve.rheology import newtonian
 from moldsolve.viscoelastic import Glass, glass_from_yaml
@@ -20,7 +21,7 @@ ABS, GLASS_ABS = tait_from_yaml(DOC_ABS), glass_from_yaml(DOC_ABS)
 H = 0.002                                               # m, plate thickness
 
 
-def plate(nz, eos, glass, t_end, dt_max, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0, k=0.16, cp=1900.0, give=0.0, eta=newtonian(1e3), dt0=1e-3):
+def plate(pack, nz, eos, glass, t_end, dt_max, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0, k=0.16, cp=1900.0, give=0.0, eta=newtonian(1e3), dt0=1e-3):
     """Half the thickness of an endless closed plate: nothing moves in the plane, so only the strain in z changes."""
     g = Spacing(1e-3, 1e-3, H / 2 / nz, (True, True, True, True, True, False))
     cav = jnp.ones((1, 1, nz), bool)
@@ -36,14 +37,14 @@ def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0
     T, rho = np.full(nz, T0), 1 / v(p0, np.full(nz, T0)) * (1 + give * p0)
     G, tau = np.array(glass.G)[:, None], np.array(glass.tau)[:, None]
     e, s, p, sig = np.full(nz, give * p0), np.zeros((len(glass.G), nz)), np.full(nz, p0), -p0      # e: strain in z since the cavity was undeformed
-    K = np.zeros((nz, nz))
-    for i in range(nz - 1):
-        K[i:i + 2, i:i + 2] += k / dz * np.array([[1, -1], [-1, 1]])
-    K[-1, -1] += 1 / (dz / 2 / k + 1 / h)
     out = []
     for a, b in zip(times[:-1], times[1:]):
-        dt = b - a
-        T = np.linalg.solve(np.diag(rho * cp * dz / dt) + K, rho * cp * dz / dt * T + np.eye(nz)[-1] * (T_wall(b) if callable(T_wall) else T_wall) / (dz / 2 / k + 1 / h))
+        dt, d, K = b - a, dz * (1 + e), np.zeros((nz, nz))      # d: how thick the points are now
+        for i in range(nz - 1):
+            K[i:i + 2, i:i + 2] += 2 * k / (d[i] + d[i + 1]) * np.array([[1, -1], [-1, 1]])
+        wall = 1 / (d[-1] / 2 / k + 1 / h)
+        K[-1, -1] += wall
+        T = np.linalg.solve(np.diag(rho * cp * dz / dt) + K, rho * cp * dz / dt * T + np.eye(nz)[-1] * (T_wall(b) if callable(T_wall) else T_wall) * wall)
         x = dt / (tau * np.exp(np.asarray(glass.log_a(T, p))))
         left, eff = np.exp(-x), G * dt * -np.expm1(-x) / x
         stiff = eff.sum(0) + eta
@@ -51,55 +52,49 @@ def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0
         def local(sig):                                 # strain, pressure and stress of every point for a given sigma_zz, by Newton on the strain
             y = e.copy()
             for _ in range(50):
-                szz = (left * s).sum(0) + 2 * stiff * (2 / 3) * (y - e) / dt
+                szz = (left * s).sum(0) + 2 * stiff * (2 / 3) * np.log((1 + y) / (1 + e)) / dt
                 q = szz - sig                           # pressure = -(mean stress)
                 f = (1 + y) / v(q, T) - rho
-                df = 1 / v(q, T) + (1 + y) / v(q, T) * np.asarray(eos.compressibility(q, T)) * stiff * 4 / 3 / dt
+                df = 1 / v(q, T) + (1 + y) / v(q, T) * np.asarray(eos.compressibility(q, T)) * stiff * 4 / 3 / dt / (1 + y)
                 y = y - f / df
                 if np.abs(f / df).max() < 1e-13:
                     break
             return y, q
 
-        lo, hi = -2e8, 0.0                              # the closed plate: total strain equals the opening under -sigma_zz
-        for _ in range(36):
-            mid = 0.5 * (lo + hi)
-            if local(mid)[0].mean() - give * max(-mid, 0.0) > 0:
-                hi = mid
-            else:
-                lo = mid
-        sig, before = 0.5 * (lo + hi), p
+        gap = lambda q: local(q)[0].mean() - give * max(-q, 0.0)                # the closed plate: total strain equals the opening under -sigma_zz
+        sig, before = brentq(gap, -2e8, 0.0, xtol=1e-2) if gap(0.0) > 0 else 0.0, p
         y, p = local(sig)
         dvdT = (v(p, T + 0.01) - v(p, T - 0.01)) / 0.02
         T = T + T * dvdT / cp * (np.maximum(p, 0) - np.maximum(before, 0))      # falling pressure cools the melt
-        s, e = left * s + 2 * eff * (2 / 3) * (y - e) / dt, y
+        s, e = left * s + 2 * eff * (2 / 3) * np.log((1 + y) / (1 + e)) / dt, y
         out.append(sig)
-    return T, p, -s.sum(0) / 2, np.array(out)           # deviatoric xx = -zz / 2
+    at, cell = np.cumsum(dz * (1 + e)) - dz * (1 + e) / 2, (np.arange(nz) + 0.5) * dz * (1 + e.mean())     # where the points are now, and the cells of a fixed grid
+    return *(np.interp(cell, at, a) for a in (T, p, -s.sum(0) / 2)), np.array(out)      # deviatoric xx = -zz / 2
 
 
 @pytest.mark.parametrize("give", [0.0, 1.15e-10])
-def test_closed_plate_against_one_dimensional_solution(give):
+def test_closed_plate_against_one_dimensional_solution(pack, give):
     """Polystyrene from 80 MPa: pressure decay, and the stress profile that is frozen in."""
-    r = plate(20, PS, GLASS, 3.0, 0.05, give=give)
+    r = plate(pack, 20, PS, GLASS, 3.0, 0.05, give=give)
     T, p, sxx, sig = reference(20, PS, GLASS, np.concatenate([[0], r.history["t"]]), give=give)
     got_p, got_s = r.p[0, 0], r.stress[0, 0, :, 0, 0]
     print(f"give {give}: pressure (MPa)", (got_p[::3] / 1e6).round(2), "1-D", (p[::3] / 1e6).round(2), "| deviator xx", (got_s[::3] / 1e6).round(3), "1-D", (sxx[::3] / 1e6).round(3))
     assert np.abs(r.T[0, 0] - T).max() < 0.5
-    # The 1-D code follows material points, pack a fixed grid. Volume changes of up to 2 % set how well they can agree.
     assert np.allclose(got_p, p, rtol=0.03) and np.abs(got_s - sxx).max() < 0.05 * np.abs(sxx).max()
 
 
-def test_tension_in_the_solid_after_the_pressure_is_gone():
+def test_tension_in_the_solid_after_the_pressure_is_gone(pack):
     """The melt core cannot pull, the solid skin can: once the pressure is lost, the skin that still cools is in tension in its plane."""
-    r = plate(20, PS, GLASS, 4.0, 0.05, p0=4e7)
+    r = plate(pack, 20, PS, GLASS, 4.0, 0.05, p0=4e7)
     T, p, sxx, sig = reference(20, PS, GLASS, np.concatenate([[0], r.history["t"]]), p0=4e7)
     total, want = r.stress[0, 0, :, 0, 0] - r.p[0, 0], sxx - p
     print("in-plane stress from centre to wall (MPa)", (total[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2))
     assert abs(total[:8]).max() < 1e5 and total[-3:].max() > 1e6 and np.abs(total - want).max() < 0.1 * np.ptp(want)
 
 
-def test_solid_comes_off_the_wall():
+def test_solid_comes_off_the_wall(pack):
     """Once the last melt is solid, the plate gets thinner than the cavity. A wall cannot pull at it. (When it did, the stress in the plane was three times too large.)"""
-    r = plate(12, PS, GLASS, 20.0, 0.1, p0=4e7)
+    r = plate(pack, 12, PS, GLASS, 20.0, 0.1, p0=4e7)
     T, p, sxx, sig = reference(12, PS, GLASS, np.concatenate([[0], r.history["t"]]), p0=4e7)
     plane, across, want, slack = r.stress[0, 0, :, 0, 0] - r.p[0, 0], r.stress[0, 0, :, 2, 2] - r.p[0, 0], sxx - p, np.trace(r.slack[0, 0], axis1=1, axis2=2)
     print("in-plane stress from centre to wall (MPa)", (plane[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2), "| across", (across[::3] / 1e6).round(3), "| thinner by (1e-3)", (1e3 * slack[::3]).round(2))
@@ -107,26 +102,26 @@ def test_solid_comes_off_the_wall():
     assert (slack > 5e-4).all() and np.allclose(r.slack[0, 0, :, 0, 0], 0)          # every layer takes part, and only across the wall
 
 
-def test_solid_that_is_stiff_above_the_transition_of_its_volume():
+def test_solid_that_is_stiff_above_the_transition_of_its_volume(pack):
     """ABS: stress lasts from 375 K down, the volume changes its slope at 363 K. What it contracts in between must not go into voids. (When it did, the core had 6.7 MPa instead of 10.5.)"""
-    r = plate(12, ABS, GLASS_ABS, 20.0, 0.1, p0=4e7)
+    r = plate(pack, 12, ABS, GLASS_ABS, 20.0, 0.1, p0=4e7)
     T, p, sxx, sig = reference(12, ABS, GLASS_ABS, np.concatenate([[0], r.history["t"]]), p0=4e7)
     plane, across, want = r.stress[0, 0, :, 0, 0] - r.p[0, 0], r.stress[0, 0, :, 2, 2] - r.p[0, 0], sxx - p
     print("in-plane stress from centre to wall (MPa)", (plane[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2), "| across", (across[::3] / 1e6).round(3), "| void", r.void[0, 0, ::3].round(5))
     assert np.abs(across).max() < 1.05 * PULL and sig[-1] > -1e4 and np.abs(plane - want).max() < 0.08 * want.max()
 
 
-def test_gap_closes_when_the_solid_expands():
+def test_gap_closes_when_the_solid_expands(pack):
     """The wall warms up again after 12 s: the outer layers fill their place once more, the inner ones not yet."""
     wall = lambda t: 328.0 + 32.0 * min(max((t - 12.0) / 2.0, 0.0), 1.0)
-    r = plate(12, PS, GLASS, 20.0, 0.1, p0=4e7, T_wall=wall)
+    r = plate(pack, 12, PS, GLASS, 20.0, 0.1, p0=4e7, T_wall=wall)
     T, p, sxx, sig = reference(12, PS, GLASS, np.concatenate([[0], r.history["t"]]), p0=4e7, T_wall=wall)
     plane, want, slack = r.stress[0, 0, :, 0, 0] - r.p[0, 0], sxx - p, np.trace(r.slack[0, 0], axis1=1, axis2=2)
     print("in-plane stress (MPa)", (plane[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2), "| thinner by (1e-3)", (1e3 * slack[::3]).round(2))
-    assert np.abs(plane - want).max() < 3e5 and slack.min() == 0.0 and slack[0] > 1e-3
+    assert np.abs(plane - want).max() < 3e5 and slack.min() > -1e-15 and slack[0] > 1e-3      # never thicker than its place, up to round-off
 
 
-def test_solid_comes_off_an_inclined_wall():
+def test_solid_comes_off_an_inclined_wall(pack):
     """The same in a plate turned by 20 degrees against the grid: no tension across it, and in both directions of its plane what a plate along the grid has."""
     nt, a = 8, np.radians(20)
     h, L = H / nt, 7 * H
@@ -135,7 +130,7 @@ def test_solid_comes_off_an_inclined_wall():
     cav = ((abs(across) < H / 2) & (abs(along) < L / 2))[:, None]
     r = pack(cav, cav & (np.cumsum(cav).reshape(cav.shape) == 1), cav * 1.0, np.full(cav.shape, 473.0), np.full(cav.shape, 4e7), Spacing(h, 1e-3, h, (False, False, True, True, False, False)), newtonian(1e3), PS,
              lambda t: None, T_melt=473.0, T_wall=328.0, k=0.16, cp=1900.0, glass=GLASS, h_wall=3000.0, t_end=12.0, dt_max=0.1, growth=1.1)
-    flat = plate(nt // 2, PS, GLASS, 12.0, 0.1, p0=4e7)
+    flat = plate(pack, nt // 2, PS, GLASS, 12.0, 0.1, p0=4e7)
     mid = cav[:, 0] & (abs(along) < 1.5 * H)
     s = (r.stress - r.p[..., None, None] * np.eye(3))[:, 0][mid]
     n, e = np.array([-np.sin(a), 0, np.cos(a)]), np.array([np.cos(a), 0, np.sin(a)])
@@ -145,7 +140,7 @@ def test_solid_comes_off_an_inclined_wall():
     assert abs(got[0]) < 2 * PULL and got[1] == pytest.approx(want, rel=0.15) and got[2] == pytest.approx(want, rel=0.15)
 
 
-def test_rod_and_block_come_off_the_wall():
+def test_rod_and_block_come_off_the_wall(pack):
     """A thin endless rod that cools slowly, so that its temperature is even: no tension towards the wall on any side, and along the rod the stress of a point that keeps its length but
     is free sideways, written separately. A block is free on all sides."""
     w, h_wall, T0, T_wall, t_end = 5e-4, 20.0, 380.0, 300.0, 30.0
@@ -172,7 +167,7 @@ def test_rod_and_block_come_off_the_wall():
     assert np.abs(total).max() < 5 * PULL and np.trace(block.slack, axis1=-2, axis2=-1).min() > 5e-3
 
 
-def test_elastic_limit():
+def test_elastic_limit(pack):
     """Without relaxation, a column pressed at one end has the stress of uniaxial strain: ezz = -q / (K + 4G/3), deviator sxx = -(2/3) G ezz, p = -K ezz."""
     K, G = 3e9, 1e9
     eos, glass = Linear(1e-3, 1 / K, 0.0, 300.0), Glass((G,), (1e30,), 300.0, 40.0, 50.0, 0.0)
@@ -185,6 +180,16 @@ def test_elastic_limit():
     e = -1e7 / (K + 4 * G / 3)
     print("sxx deviator", s[1:4], "exact", -2 / 3 * G * e, "| p", p[1:4], "exact", -K * e)
     assert np.allclose(s[1:], -2 / 3 * G * e, rtol=0.02) and np.allclose(p[1:], -K * e, rtol=0.02)
+
+
+def test_sensor_in_the_wall_feels_the_solid_too(pack):
+    """The column of test_elastic_limit: the wall carries the full load, more than the pressure in the solid."""
+    K, G = 3e9, 1e9
+    g, cav = Spacing(1e-3, 1e-3, 1e-4, (True, True, True, True, False, False)), np.ones((1, 1, 10), bool)
+    T, z = np.where(np.arange(10) == 0, 600.0, 300.0)[None, None], np.arange(10)[None, None]
+    r = pack(cav, z == 0, cav * 1.0, T, np.zeros(cav.shape), g, newtonian(1.0), Linear(1e-3, 1 / K, 0.0, 300.0), lambda t: 1e7, T_melt=300.0, T_wall=300.0, k=1e-9, cp=1e3,
+             glass=Glass((G,), (1e30,), 300.0, 40.0, 50.0, 0.0), t_end=1.0, dt_max=0.2, tol=1e-9, probes=[z == 9])
+    assert r.probes[-1, 0] == pytest.approx(1e7, rel=0.02) and r.p[0, 0, 9] == pytest.approx(1e7 * K / (K + 4 * G / 3), rel=0.02)
 
 
 def test_shift_and_spectrum():
@@ -212,8 +217,8 @@ def test_temperature_where_stress_lasts():
     assert float(Glass((1e9,), (1e30,), 300.0, 10.0, 50.0, 0.0).T_set()) == math.inf               # it never flows
 
 
-def test_melt_modes_in_the_glass_are_refused():
+def test_melt_modes_in_the_glass_are_refused(pack):
     """A soft but very slow mode is the rubber plateau of the melt. Its viscosity would come on top of the viscosity law, and the pressure would not get through the cavity."""
     slow = GLASS._replace(G=(*GLASS.G, 1.2e5), tau=(*GLASS.tau, 1e9))
     with pytest.raises(ValueError, match="count twice"):
-        plate(4, PS, slow, 0.1, 0.1)
+        plate(pack, 4, PS, slow, 0.1, 0.1)

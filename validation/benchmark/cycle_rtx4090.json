@@ -1,0 +1,155 @@
+{
+  "provenance": {
+    "git_commit": "233acfaa9647d9d52e6b980c01786e4ce7858986",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "packages": {
+      "jax": "0.12.2",
+      "jaxlib": "0.12.2",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "devices": [
+      "NVIDIA GeForce RTX 4090"
+    ],
+    "seed": null,
+    "source": "synthetic"
+  },
+  "load_average": [
+    11.03955078125,
+    10.82080078125,
+    10.23291015625
+  ],
+  "cases": [
+    {
+      "cell_mm": 1.0,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 4740,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.414521076022627,
+      "clamp_force_max_kN": 92.44416263761603,
+      "gate_frozen_s": 7.357874086356071,
+      "part_mass_g": 9.56315975427717,
+      "mean_linear_shrinkage_percent": 0.44264320726800904,
+      "warpage_max_um": 41.66397390443353,
+      "warpage_rms_um": 18.23181672469847,
+      "residual_stress_mises_max_MPa": 7.651366846253303,
+      "wall_time_s": {
+        "mould": 4.363059997558594e-05,
+        "fill": 1.1434221267700195,
+        "pack": 3.709595203399658,
+        "warp": 0.16942596435546875
+      },
+      "steps": [
+        138,
+        202
+      ],
+      "remarks": [
+        "only 2 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %",
+        "only 2 cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage"
+      ]
+    },
+    {
+      "cell_mm": 0.5,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 37920,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.66253018270257,
+      "clamp_force_max_kN": 92.07016449748986,
+      "gate_frozen_s": 11.592955167101026,
+      "part_mass_g": 9.589260999033819,
+      "mean_linear_shrinkage_percent": 0.3933015164988189,
+      "warpage_max_um": 32.5233686748206,
+      "warpage_rms_um": 12.950080648075248,
+      "residual_stress_mises_max_MPa": 9.34558976054029,
+      "wall_time_s": {
+        "mould": 3.528594970703125e-05,
+        "fill": 1.8728744983673096,
+        "pack": 4.721659421920776,
+        "warp": 0.4534785747528076
+      },
+      "steps": [
+        283,
+        207
+      ],
+      "remarks": [
+        "only 3 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %"
+      ]
+    },
+    {
+      "cell_mm": 0.333,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 133414,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.6049756831849,
+      "clamp_force_max_kN": 90.84450766538876,
+      "gate_frozen_s": 11.692946582383993,
+      "part_mass_g": 9.508170492122733,
+      "mean_linear_shrinkage_percent": 0.4112968318982139,
+      "warpage_max_um": 31.31913606617769,
+      "warpage_rms_um": 11.300167852246014,
+      "residual_stress_mises_max_MPa": 11.523074634125857,
+      "wall_time_s": {
+        "mould": 3.409385681152344e-05,
+        "fill": 4.083082675933838,
+        "pack": 7.944300174713135,
+        "warp": 1.7614848613739014
+      },
+      "steps": [
+        430,
+        205
+      ],
+      "remarks": []
+    },
+    {
+      "cell_mm": 0.25,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 303360,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.395198532516394,
+      "clamp_force_max_kN": 90.9541228969874,
+      "gate_frozen_s": 12.193583148570402,
+      "part_mass_g": 9.569472714341893,
+      "mean_linear_shrinkage_percent": 0.41365747840280936,
+      "warpage_max_um": 28.622517741925357,
+      "warpage_rms_um": 12.67293651033017,
+      "residual_stress_mises_max_MPa": 12.134451757782108,
+      "wall_time_s": {
+        "mould": 4.029273986816406e-05,
+        "fill": 6.2818684577941895,
+        "pack": 12.662568092346191,
+        "warp": 3.043907880783081
+      },
+      "steps": [
+        553,
+        208
+      ],
+      "remarks": []
+    },
+    {
+      "cell_mm": 0.2,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 595200,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.448183576618415,
+      "clamp_force_max_kN": 90.52138671064766,
+      "gate_frozen_s": 12.19339045777335,
+      "part_mass_g": 9.610376826398108,
+      "mean_linear_shrinkage_percent": 0.41813208519219114,
+      "warpage_max_um": 26.487450849630463,
+      "warpage_rms_um": 11.379985257457188,
+      "residual_stress_mises_max_MPa": 12.479671623366036,
+      "wall_time_s": {
+        "mould": 3.647804260253906e-05,
+        "fill": 11.832056283950806,
+        "pack": 22.642469882965088,
+        "warp": 6.4623777866363525
+      },
+      "steps": [
+        689,
+        209
+      ],
+      "remarks": []
+    }
+  ]
+}

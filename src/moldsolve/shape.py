@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .flow3d import Spacing
+from .grid import Spacing
 
 RECORD = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
 

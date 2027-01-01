@@ -4,7 +4,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from moldsolve.materials import load_yaml, material_wlf_tf, value
+from moldsolve.materials import load_yaml, value
+from moldsolve.reference.quench1d import material_wlf_tf
 from moldsolve.prony import fit_positive, fit_signed, series, shear_exact, shear_quasi_elastic
 
 DATA = Path(__file__).resolve().parents[1] / "data/materials"

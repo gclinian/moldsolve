@@ -1,0 +1,168 @@
+"""A mould around a part: grid, cooling channels, and what conducts heat between its cells. The solver for its temperature is moldsolve.core.mould.
+
+One rectilinear grid covers mould and cavity: the cells of the cavity grid in the middle, growing cells towards the outside.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import NamedTuple
+
+import numpy as np
+
+from .grid import Spacing
+
+STEEL, PART, OUTSIDE = 0, 1, -1     # cell kinds; 2, 3, ... are the coolant circuits
+
+
+class Channel(NamedTuple):
+    """Straight round cooling channel along `axis` through the whole mould. centre: the two other coordinates, in axis order."""
+
+    axis: int
+    centre: tuple
+    diameter: float
+    h: float            # W/m^2/K, film coefficient
+    T: float            # K
+
+
+@dataclass
+class Mould:
+    edges: tuple        # cell edges along x, y, z, in the coordinates of the part
+    kind: np.ndarray    # STEEL, PART or 2 + index of the channel
+    core: tuple         # slices that cut the cavity grid out of the mould grid
+    channels: tuple
+    film: np.ndarray    # film coefficient per channel, corrected for the area of the staircase wall
+    k: float
+    rhocp: float
+    h_air: tuple        # x-, x+, y-, y+, z-, z+
+    T_air: float
+    sym: tuple
+
+    @property
+    def volume(self):
+        d = [np.diff(e) for e in self.edges]
+        return d[0][:, None, None] * d[1][None, :, None] * d[2][None, None, :]
+
+
+def pipe_film(flow_rate, diameter, *, k, nu, Pr):
+    """Film coefficient of turbulent flow in a smooth pipe (Gnielinski, with Petukhov's friction factor; 3000 < Re < 5e6)."""
+    Re = 4 * flow_rate / (math.pi * diameter * nu)
+    if not 3000 < Re < 5e6:
+        raise ValueError(f"Re = {Re:.0f} is outside the range of the correlation: laminar or transitional channels need another film coefficient")
+    f = (0.79 * math.log(Re) - 1.64) ** -2
+    return (f / 8) * (Re - 1000) * Pr / (1 + 12.7 * math.sqrt(f / 8) * (Pr ** (2 / 3) - 1)) * k / diameter
+
+
+def graded(edges, lo, hi, ratio=1.25, largest=np.inf):
+    """Extend uniform cell edges to `lo` and `hi` with cells that grow by at most `ratio`."""
+    def outward(length, h):
+        if length < 1e-9 * h:
+            return np.zeros(0)
+        d = []
+        while sum(d) < length:
+            d.append(min((d[-1] if d else h) * ratio, largest))
+        return np.cumsum(np.array(d) * (length / sum(d)))
+
+    edges = np.asarray(edges, float)
+    a, b = outward(edges[0] - lo, edges[1] - edges[0]), outward(hi - edges[-1], edges[-1] - edges[-2])
+    return np.concatenate([edges[0] - a[::-1], edges, edges[-1] + b])
+
+
+def build(part, g: Spacing, origin, box, channels=(), *, k, rhocp, h_air=0.0, T_air=300.0, ratio=1.25, largest=np.inf) -> Mould:
+    """part: bool cavity (with runner) on the grid g, whose first corner lies at `origin`. box: (x0, x1, y0, y1, z0, z1) of the mould block.
+    On a symmetry plane of g the block must end at the plane. h_air: one value, or one per outer face."""
+    part = np.asarray(part, bool)
+    edges = []
+    for ax in range(3):
+        e = origin[ax] + g[ax] * np.arange(part.shape[ax] + 1)
+        lo, hi = box[2 * ax], box[2 * ax + 1]
+        for side, end, wall in ((2 * ax, lo, e[0]), (2 * ax + 1, hi, e[-1])):
+            if g.sym[side] and abs(end - wall) > 1e-9 * g[ax]:
+                raise ValueError("the mould block must end at the symmetry plane")
+        edges.append(graded(e, lo, hi, ratio, largest))
+    start = [int(np.argmin(np.abs(e - o))) for e, o in zip(edges, origin)]
+    core = tuple(slice(s, s + n) for s, n in zip(start, part.shape))
+    kind = np.full([len(e) - 1 for e in edges], STEEL)
+    kind[core][part] = PART
+    mid = [0.5 * (e[1:] + e[:-1]) for e in edges]
+    film = []
+    for i, c in enumerate(channels):
+        a, b = [ax for ax in range(3) if ax != c.axis]
+        A, B = np.meshgrid(mid[a], mid[b], indexing="ij")
+        inside = np.hypot(A - c.centre[0], B - c.centre[1]) < 0.5 * c.diameter
+        if not inside.any():
+            raise ValueError(f"channel {i} contains no cell centre: use smaller cells (`largest`)")
+        where = np.broadcast_to(np.expand_dims(inside, c.axis), kind.shape)
+        if (kind[where] != STEEL).any():
+            raise ValueError(f"channel {i} runs into the cavity or another channel")
+        kind[where] = 2 + i
+        # A staircase circle has more wall than a round one. Compare both perimeters inside the block.
+        p = np.pad(inside, 1)
+        da, db = np.diff(edges[a]), np.diff(edges[b])
+        stairs = ((p[1:, 1:-1] ^ p[:-1, 1:-1])[1:-1] * db).sum() + ((p[1:-1, 1:] ^ p[1:-1, :-1])[:, 1:-1] * da[:, None]).sum()
+        t = np.linspace(0, 2 * np.pi, 3600, endpoint=False)
+        x, y = c.centre[0] + 0.5 * c.diameter * np.cos(t), c.centre[1] + 0.5 * c.diameter * np.sin(t)
+        arc = np.pi * c.diameter * ((x > edges[a][0]) & (x < edges[a][-1]) & (y > edges[b][0]) & (y < edges[b][-1])).mean()
+        film.append(c.h * arc / stairs)
+    h_air = tuple(np.broadcast_to(np.asarray(h_air, float), 6) * ~np.array(g.sym))
+    return Mould(tuple(edges), kind, core, tuple(channels), np.array(film), k, rhocp, h_air, T_air, tuple(g.sym))
+
+
+def faces(m: Mould, *, k_part=None, rhocp_part=None, h_contact=None):
+    """With part properties: mould closed on the part. Without: the cavity is empty and passes no heat."""
+    d = [np.diff(e) for e in m.edges]
+    closed = k_part is not None
+    kind = np.pad(m.kind, 1, constant_values=OUTSIDE)
+    active = (m.kind == STEEL) | (closed & (m.kind == PART))
+    kcell = np.where(kind == PART, k_part or 1.0, m.k)
+    T_fix = np.full(kind.shape, m.T_air)
+    for i, ch in enumerate(m.channels):
+        T_fix[kind == 2 + i] = ch.T
+    act = np.pad(active, 1)
+    pull, c = np.zeros(m.kind.shape), []
+    for ax in range(3):
+        cut = lambda a, lo, hi: a[tuple(slice(lo, hi) if i == ax else slice(1, -1) for i in range(3))]
+        w = np.pad(d[ax], 1).reshape([-1 if i == ax else 1 for i in range(3)])
+        half = np.where(act, 0.5 * w / kcell, 0.0)
+        a, b = (cut(kind, None, -1), cut(kind, 1, None))
+        R = cut(half, None, -1) + cut(half, 1, None)
+        film = np.full(R.shape, np.inf)                         # W/m^2/K of the interface itself
+        for i in range(len(m.channels)):
+            film = np.where((a == 2 + i) | (b == 2 + i), m.film[i], film)
+        film = np.where((a == PART) ^ (b == PART), h_contact if closed else 0.0, film)
+        for side, end in ((2 * ax, 0), (2 * ax + 1, -1)):
+            film[tuple(end if i == ax else slice(None) for i in range(3))] = m.h_air[side]
+        area = np.ones(1)
+        for o in (i for i in range(3) if i != ax):
+            area = area * d[o].reshape([-1 if i == o else 1 for i in range(3)])
+        live = cut(act, None, -1) | cut(act, 1, None)
+        with np.errstate(divide="ignore"):
+            C = np.where(live & (film > 0), area / (R + 1.0 / film), 0.0)
+        c.append(C)
+        lo, hi = cut(act, None, -1), cut(act, 1, None)
+        q = C * np.where(lo & ~hi, cut(T_fix, 1, None), np.where(hi & ~lo, cut(T_fix, None, -1), 0.0))
+        n = q.shape[ax]
+        pull += np.where(active, np.take(q * (hi & ~lo), range(n - 1), ax) + np.take(q * (lo & ~hi), range(1, n), ax), 0.0)
+    cap = np.where(active, m.volume * np.where(m.kind == PART, rhocp_part or 0.0, m.rhocp), 0.0)
+    return c, active, cap, pull
+
+
+def conductances(m: Mould, **part):
+    """Per cell: conductance to the low neighbours in x, y and z, conductance to fixed temperatures, their pull (W), heat capacity (J/K). For core/mould.py."""
+    c, active, cap, pull = faces(m, **part)
+    low, film = [], np.zeros(m.kind.shape)
+    for ax, C in enumerate(c):
+        act = np.pad(active, [(1, 1) if i == ax else (0, 0) for i in range(3)])
+        n = C.shape[ax]
+        a, b = (np.take(act, range(s, s + n), ax) for s in (0, 1))
+        low.append(np.take(np.where(a & b, C, 0.0), range(n - 1), ax))
+        edge = np.where(a ^ b, C, 0.0)
+        film += np.where(active, np.take(edge, range(n - 1), ax) + np.take(edge, range(1, n), ax), 0.0)
+    return *low, film, pull, cap
+
+
+def time_steps(length, dt0, growth, dt_max):
+    out = []
+    while sum(out) < length * (1 - 1e-12):
+        out.append(min(dt0 * growth ** len(out), dt_max, length - sum(out)))
+    return out

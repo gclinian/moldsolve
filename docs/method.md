@@ -1,43 +1,63 @@
 # Method
 
-One regular grid of box-shaped cells covers the part. A cell belongs to the part if its centre lies inside the STL surface. All steps use this grid, in double precision (single precision inside the preconditioner).
+One regular grid of box-shaped cells covers the part. A cell belongs to the part if its centre lies inside the STL surface. Only cells of the part are numbered and stored. All steps use this grid.
 
 | Step | Model | Module |
 |---|---|---|
-| Mould | transient heat conduction in the steel over repeated cycles, straight cooling channels with a film coefficient from the flow rate (Gnielinski) | `mold3d.py` |
-| Filling | three-dimensional creeping flow, volume-of-fluid front, energy equation with viscous heating; Cross viscosity | `fill3d.py`, `flow3d.py` |
-| Packing and cooling | compressible creeping flow with the two-domain Tait equation; Maxwell modes carry the stress of the solidifying glass | `pack3d.py`, `viscoelastic.py` |
-| Release | one linear-elastic step from the stress and the mass of every cell: shrinkage, warpage, residual stress | `elastic_backend.py` |
+| Mould | transient heat conduction in the steel over repeated cycles; straight cooling channels with a film coefficient from the flow rate (Gnielinski) | `mould.py`, `core/mould.py` |
+| Filling | three-dimensional creeping flow, volume-of-fluid front, energy equation with viscous heating; shear-thinning melt | `core/fill.py`, `core/stokes.py` |
+| Crystallisation | Schneider's equations or Nakamura's rule, coupled with temperature, volume and viscosity | `crystal.py`, `core/crystal.py` |
+| Packing and cooling | compressible creeping flow with the two-domain Tait equation; Maxwell modes carry the stress of the solidifying plastic | `core/pack.py`, `viscoelastic.py` |
+| Release | one linear-elastic step from the stress and the mass of every cell: shrinkage, warpage, residual stress | `warpage.py`, `core/elastic.py` |
+
+The solvers in `core/` are written with [NVIDIA Warp](https://github.com/NVIDIA/warp): the same kernels run on an NVIDIA GPU or on all cores of a CPU. `moldsolve.reference` holds older solvers in JAX for the same equations, with the elastic step in JAX-FEM. They share hardly any code with the core, and the tests hold the two against each other.
 
 ## Flow
 
     div( 2 eta D(u) ) - grad p + div s = 0 ,    d rho/dt + div(rho u) = 0
 
-on a staggered grid, without inertia. The melt sticks to the wall; the front is free of stress. Each time step is solved by a flexible Krylov method. The preconditioner solves every line across the thickness exactly, then a pressure equation whose mobility comes from those lines (the Hele-Shaw approximation) by conjugate gradients with multigrid. The Krylov iteration corrects this to the three-dimensional solution. Everything is free of assembled matrices and runs unchanged on CPU and GPU.
+on a staggered grid, without inertia. The melt sticks to the wall; the front is free of stress.
 
-The mass of each cell is the conserved quantity. A cell below zero pressure either holds tension (solid) or opens a void (melt).
+**Across the wall.** With a shear-thinning melt and a cold skin, most of the shear happens in a small part of a cell. Taking the viscosity at the middle of the cell gives a flow rate that is 15 to 30 % off with 8 cells across the wall. Here the shear rate is averaged over the distance between two velocities, with a linear stress and the temperature profile of the cold layer in between. Four cells across the wall then give the flow rate within about 3 %.
+
+**Solver.** Generalised conjugate residuals in double precision. The preconditioner, in single precision, is one multigrid cycle for the velocities and a multigrid solution of a pressure equation whose mobility is the velocity that a unit force would cause. Nothing is assembled. A time step of the filling takes about 4 iterations.
+
+**Front.** What a step pushes beyond a full cell goes to neighbours that still have room, with its heat, so the injected volume is conserved to rounding error.
+
+In packing, the mass of each cell is the conserved quantity. A cell below zero pressure either holds tension (solid) or opens a void (melt).
+
+## Heat
+
+Implicit in all three directions. The cold layer at the wall is at first much thinner than a cell; a parabola that matches the mean temperatures of the first two cells and the heat flow through the contact takes its place. Conductivity, heat capacity and the contact between plastic and mould may depend on temperature and pressure. Enthalpy is conserved exactly when the heat capacity varies.
+
+The **mould** is calculated over repeated cycles until its temperature repeats itself. Each cycle is corrected with the steady state of its mean, and the cycles are combined by Anderson's method; 6 to 8 cycles are typical, where a real mould needs dozens to warm up. The heat given off to coolant and air then equals the heat taken from the part within about 0.1 %. The mould sees a part with constant properties and a given mass; the flow of the melt does not act back on it.
 
 ## Solidification
 
-There is no "no-flow temperature" and no made-up viscosity of the solid. The deviatoric stress has a memory: every Maxwell mode relaxes with `tau_i a(T, p)`. Hot, the modes vanish within a time step and the Cross viscosity rules; cold, nothing relaxes and the material is elastic. Give only the modes of the glass: a measured spectrum often continues into the melt, whose viscosity is already in the Cross law, and the program refuses a spectrum that would count it twice.
+There is no "no-flow temperature" and no made-up viscosity of the solid, if the material file has data for it.
 
-A cell counts as solid from the transition of the p-v-T data or from the temperature where stress lasts longer than 0.1 s, whichever comes first on cooling. The two come from different measurements and can be 10 K apart.
+**With relaxation data** the deviatoric stress has a memory: every Maxwell mode relaxes with `tau_i a(T, p)`. Hot, the modes vanish within a time step and the viscosity rules; cold, nothing relaxes and the material is elastic. Give only the modes of the glass: a measured spectrum often continues into the melt, whose viscosity is already in the viscosity law, and the program refuses a spectrum that would count it twice. A cell counts as solid from the transition of the p-v-T data or from the temperature where stress lasts longer than 0.1 s, whichever comes first on cooling.
 
-A mould wall can push but not pull. When the pressure is gone and the last melt is solid, the part gets thinner than the cavity: every solid cell contracts across the wall so that the wall need not pull at it (by more than one atmosphere), and fills its place again before pressure builds up. The direction across the wall comes from the shape of the part, also for walls inclined to the grid (within about 5 degrees). Where walls meet, their directions run into each other. A rod along an axis of the grid contracts towards its axis; a thick block, and a rod inclined to the grid, on all sides. This is a local rule for each cell, not a contact calculation between two bodies.
+**With an elastic modulus only** the plastic is elastic from the moment it sets. Stress that would relax just below that temperature stays in, so the residual stress is an upper estimate; the run says so.
 
-If a material file has no relaxation data, solid cells get a constant high viscosity, and the release step uses the volume at solidification instead of a stress history.
+**With neither**, solid cells get a constant high viscosity and warpage is not calculated.
+
+**Semi-crystalline plastics**: with kinetics, the share that has crystallised is calculated in every cell. It releases its heat, thickens the melt, makes it solid at a given share, and sets the volume between those of melt and crystals. Without kinetics, the terms b7 to b9 of the Tait equation stand for it, at the temperatures at which the p-v-T data were measured. Crystals form from nuclei that depend on temperature and pressure only; flow makes no additional ones, and the orientation of crystals is not modelled.
+
+**Coming off the wall.** A mould wall can push but not pull. When the pressure is gone and the last melt is solid, the part gets thinner than the cavity: every solid cell contracts across the wall so that the wall need not pull at it (by more than one atmosphere), and fills its place again before pressure builds up. The direction across the wall comes from the shape of the part, also for walls inclined to the grid (within about 5 degrees). Where walls meet, their directions run into each other. A rod along an axis of the grid contracts towards its axis; a thick block, and a rod inclined to the grid, on all sides. This is a local rule for each cell, not a contact calculation between two bodies.
 
 ## Release
 
-The part is freed from the mould and cooled to room temperature. Bricks with assumed shear strain and enhanced normal strain (no locking in bending), assembled with JAX-FEM and solved by conjugate gradients with smoothed-aggregation multigrid; flat cells are smoothed along whole lines.
+The part is freed from the mould and cooled to room temperature in one linear-elastic step. Bricks with assumed shear strain and enhanced normal strain (no locking in bending), solved by conjugate gradients with geometric multigrid.
 
 ## Checks built in
 
 - Mass is conserved to rounding error in every step.
-- Every step reports the residual of its linear solve; the summary gives the worst one and the number of steps that did not converge.
+- The summary counts the solves that did not reach their tolerance.
 - The run starts with remarks where the grid is too coarse.
 - The elastic step stops with an error if it does not converge or if the load is not in equilibrium.
+- p-v-T data whose volume jumps by more than 2 % at the transition are refused: that is a misprint, or a semi-crystalline plastic without its b7 to b9.
 
 ## What is not modelled
 
-Runners, hot runners, inserts, fibres, crystallisation, flow-induced orientation, venting and air traps, inertia and jetting. The mould is rigid apart from an optional opening in proportion to the pressure. Cooling channels are straight and parallel to an axis. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.
+Fibres and their orientation, inserts and two-component parts, runners as one-dimensional networks (a runner can be part of the STL), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. Cooling channels are straight and parallel to an axis. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.

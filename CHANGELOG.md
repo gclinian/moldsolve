@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- **New solvers in NVIDIA Warp** for flow, filling, packing, mould temperature and the elastic step. One program for CPU and GPU, no JAX needed. Examples on eight CPU cores: the ABS strip of the validation takes half a minute instead of 9 minutes, one condition of the shrinkage plate 15 seconds instead of 6 minutes.
+- **Semi-crystalline plastics**: crystallisation after Schneider or Nakamura, with its heat, volume and effect on the viscosity. Material file for a polyethylene, compared with measured cavity pressures; example `hdpe.yaml`.
+- Several gates with their own opening times, switch-over by volume, time or pressure, pressure limit of the machine, wall temperature by region, contact between plastic and mould that depends on the pressure.
+- Air traps, weld lines, clamp force, sink marks and voids, wall thickness.
+- **Results page**: one HTML file with the part in 3-D, the filling as an animation, curves and numbers.
+- Elastic solid for plastics without relaxation data.
+- The older JAX solvers are in `moldsolve.reference` (`pip install -e ".[reference]"`); the tests compare the new ones with them. The extras `[warp]` and `[gpu]` are gone. Modules have moved: `moldsolve.fill3d` is now `moldsolve.reference.fill3d`, and so on.
+- All comparisons with experiments were calculated again. Cavity pressure, rms: polystyrene plate 2.1 and 0.8 MPa (before 1.8 and 1.3), ABS strip 1.5 and 1.1 MPa after 1.5 s (before 1.1 and 1.2). Shrinkage and residual stress hardly change.
+
 ## 0.1.1
 
 - The solidified part comes off the mould wall when the pressure is gone. Before, the wall held it across its thickness until ejection, with about 20 MPa. Results change where the pressure is lost early: less shrinkage (about 7 % less in the polystyrene plate at low packing pressure), lower residual stress. The comparison with the shrinkage experiment gets **worse** by this, the agreement with the independent one-dimensional model better.

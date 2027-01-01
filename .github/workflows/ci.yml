@@ -7,5 +7,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: sudo apt-get update && sudo apt-get install -y libglu1-mesa libxcursor1 libxinerama1 libxft2      # gmsh needs them
-      - run: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[warp,dev]"
+      - run: uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[reference,dev]"
       - run: JAX_PLATFORMS=cpu .venv/bin/python -m pytest -q

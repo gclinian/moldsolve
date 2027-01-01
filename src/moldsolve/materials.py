@@ -1,12 +1,10 @@
-"""Load data/materials/*.yaml into a level-1 Material with a WLF(fictive temperature) shift."""
+"""Reads material files (data/materials/*.yaml)."""
 from __future__ import annotations
 
 from pathlib import Path
 
-import jax.numpy as jnp
+import numpy as np
 import yaml
-
-from .quench1d import Material
 
 
 def load_yaml(path: str | Path) -> dict:
@@ -17,7 +15,9 @@ def load_yaml(path: str | Path) -> dict:
 
 
 def value(doc: dict, key: str) -> float:
-    v = doc["params"].get(key, {}).get("value")
+    """A parameter in SI units, written either as a number or as {value: ..., unit: ..., source: ...}."""
+    v = doc["params"].get(key, {})
+    v = v.get("value") if isinstance(v, dict) else v
     if v is None:
         raise KeyError(f"{doc['name']}: parameter {key!r} is missing (null)")
     return float(v)
@@ -29,20 +29,32 @@ def table_value(doc: dict, key: str, T: float) -> float:
     if len(t) > 1 and not t[0][0] <= T <= t[-1][0]:
         raise ValueError(f"{doc['name']}: {key} is tabulated from {t[0][0]:.0f} to {t[-1][0]:.0f} K, not at {T:.0f} K")
     x, v = zip(*t)
-    return float(jnp.interp(T, jnp.array(x, float), jnp.array(v, float)))
+    return float(np.interp(T, np.array(x, float), np.array(v, float)))
 
 
-def material_wlf_tf(doc: dict, *, shear: str = "G_exact", **override) -> Material:
-    """`override` replaces named scalars (e.g. tau_v=0.02) for sensitivity runs."""
-    g = lambda k: override[k] if k in override else value(doc, k)
-    pr, K = doc["prony"], g("K")
-    k = g("k")
-    rhocp = k / g("diffusivity")
-    K_l = g("K_l") if "K_l" in doc["params"] else K
-    return Material(k_l=k, k_g=k, rhocp_l=rhocp, rhocp_g=rhocp, K_l=K_l, K_g=K,
-                    G=jnp.asarray(pr["shear"][shear]) * override.get("G_scale", 1.0), tau=jnp.asarray(pr["shear"]["tau_s"]),
-                    alpha_l=g("alpha_l"), alpha_g=g("alpha_g"), Tg=g("Tg"),
-                    shift="wlf_tf", shift_params=dict(Tr=g("WLF_Tr"), C1=g("WLF_C1"), C2=g("WLF_C2")),
-                    K_eps=jnp.asarray(pr["strain_optical"]["C_eps"]), tau_eps=jnp.asarray(pr["strain_optical"]["tau_s"]),
-                    vol_w=jnp.ones(1), vol_tau=jnp.atleast_1d(jnp.asarray(g("tau_v"), float)), T2=g("T2"),
-                    variable_props=K_l != K)
+def has(doc: dict, key: str) -> bool:
+    v = doc["params"].get(key)
+    return (v.get("value") if isinstance(v, dict) else v) is not None
+
+
+def curve(doc: dict, key: str, melt: str, solid: str, T_solid: float):
+    """A thermal property (`cp`, `k`) as a function of the temperature in kelvin: from the table of the material file (constant beyond its ends), from one value for the
+    melt and one for the solid (`melt`, `solid`), or from a single value. numpy arrays."""
+    row = (doc.get("table") or {}).get(key)
+    if row:
+        t = [(x + 273.15, v) for x, v in zip(doc["table"]["T_C"], row["values"]) if v is not None]
+        if [x for x, _ in t] != sorted({x for x, _ in t}):
+            raise ValueError(f"{doc['name']}: the temperatures of the table must rise")
+        x, v = np.array(t, float).T
+        return lambda T: np.interp(T, x, v)
+    a, b = (value(doc, n if has(doc, n) else key) for n in (melt, solid))
+    return lambda T: np.where(np.asarray(T) > T_solid, a, b)
+
+
+def thermal(doc: dict, T_solid: float):
+    """Conductivity and heat capacity as functions of the temperature in kelvin; for a plastic with crystallisation kinetics, pairs: of the melt and of what has crystallised."""
+    if doc.get("crystallisation"):
+        rows = doc.get("table") or {}
+        one = lambda *names: curve(doc, *(next(n for n in names if n in rows or has(doc, n)),) * 3, T_solid)
+        return tuple((one(f"{n}_melt", n), one(f"{n}_{solid}", f"{n}_solid", n)) for n, solid in (("k", "solid"), ("cp", "glass")))
+    return curve(doc, "k", "k_melt", "k_solid", T_solid), curve(doc, "cp", "cp_melt", "cp_glass", T_solid)

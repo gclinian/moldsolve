@@ -1,6 +1,6 @@
-"""One injection-moulding run from a YAML file: STL geometry, mould temperature, filling, packing, ejection and warpage; results as JSON and VTK.
+"""One injection-moulding run from a YAML file: STL geometry, mould temperature, filling, packing, ejection and warpage; results as JSON, VTK and a web page.
 
-    python -m moldsolve case.yaml [--cell 0.5] [--output DIR] [--no-warp | --warp-only]
+    python -m moldsolve case.yaml [--cell 0.5] [--output DIR] [--device cuda:0] [--no-warp | --warp-only]
 
 See examples/ for a commented file. Lengths in the file are millimetres, temperatures degrees Celsius, pressures MPa.
 """
@@ -11,30 +11,28 @@ import time
 from functools import partial
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import yaml
 
-from . import shape, vtk
-from .fill3d import fill
-from .flow3d import Spacing
-from .materials import load_yaml, table_value, value
-from .mold3d import Channel, build, pipe_film, run_cycles
-from .pack3d import PackResult, pack
-from .pvt import frozen_strain, tait_from_yaml
-from .rheology import viscosity_from_yaml
-from .viscoelastic import glass_from_yaml
+from . import crystal, report, results, shape, vtk
+from .grid import Spacing
+from .materials import load_yaml, table_value, thermal
+from .mould import Channel, build, pipe_film
+from .pvt import tait_from_yaml
+from .results import PackResult
+from .viscoelastic import solid_from_yaml
 
 REQUIRED = object()
 KEYS = {        # name: default
-    "name": None, "stl": REQUIRED, "stl_unit_mm": 1.0, "cell_mm": REQUIRED, "symmetry_mm": {}, "gate": REQUIRED, "cut_off": None, "material": REQUIRED,
-    "melt_C": REQUIRED, "wall_C": None, "cooling": None, "h_wall": REQUIRED, "room_C": 23.0, "flow_cm3_s": None, "fill_time_s": None, "pack_MPa": REQUIRED, "eject_s": REQUIRED,
+    "name": None, "stl": REQUIRED, "stl_unit_mm": 1.0, "cell_mm": REQUIRED, "symmetry_mm": {}, "gate": None, "gates": None, "cut_off": None, "material": REQUIRED,
+    "melt_C": REQUIRED, "wall_C": None, "cooling": None, "h_wall": REQUIRED, "room_C": 23.0, "wall_regions": [], "flow_cm3_s": None, "fill_time_s": None, "pressure_limit_MPa": None, "switch_over": None, "pack_MPa": REQUIRED, "eject_s": REQUIRED,
     "mould_compliance_um_per_MPa": 0.0, "numerics": {}, "output": "results",
 }
 COOLING = {"block_mm": REQUIRED, "steel": REQUIRED, "coolant": None, "channels": REQUIRED, "open_s": REQUIRED, "h_air": 10.0, "air_C": 23.0, "largest_cell_mm": 2.0}
 CHANNEL = {"along": REQUIRED, "at_mm": REQUIRED, "diameter_mm": REQUIRED, "coolant_C": REQUIRED, "flow_l_min": None, "h_film": None}
-NUMERICS = {"dt_max": 0.1, "eta_max": 1e8, "eta_solid": 1e9, "ramp_s": 0.05}
+GATE = {"box": None, "centre": None, "radius": None, "stl": None, "opens_s": 0.0, "opens_when_reached": False, "closes_s": None}
+SWITCH = {"filled": None, "pressure_MPa": None, "time_s": None}
+NUMERICS = {"elastic": "warp", "dt_max": 0.1, "eta_max": 1e8, "eta_solid": 1e9, "ramp_s": 0.05}
 
 
 def _fill_in(given, defaults, where):
@@ -56,6 +54,19 @@ def load_case(path, output=None) -> dict:
         raise ValueError(f"{path}: give either flow_cm3_s or fill_time_s")
     if (c["wall_C"] is None) == (c["cooling"] is None):
         raise ValueError(f"{path}: give either wall_C (mould wall at a fixed temperature) or cooling (mould with channels)")
+    if (c["gate"] is None) == (c["gates"] is None):
+        raise ValueError(f"{path}: give either gate or gates")
+    c["gates"] = [_fill_in(x, GATE, f"{path}: gate {i + 1}") for i, x in enumerate(c["gates"] or [c["gate"]])]
+    if not any(x["opens_s"] == 0 and not x["opens_when_reached"] for x in c["gates"]):
+        raise ValueError(f"{path}: at least one gate must be open from the start")
+    if c["switch_over"] is not None:
+        c["switch_over"] = _fill_in(c["switch_over"], SWITCH, f"{path}: switch_over")
+        if all(x is None for x in c["switch_over"].values()):
+            raise ValueError(f"{path}: switch_over needs at least one of {sorted(SWITCH)}")
+    if np.ndim(c["flow_cm3_s"]):
+        x = np.array(c["flow_cm3_s"], float)
+        if x.ndim != 2 or x.shape[1] != 2 or (np.diff(x[:, 0]) < 0).any() or (x[:, 1] <= 0).any():
+            raise ValueError(f"{path}: flow_cm3_s is either one value or rows [filled fraction, cm3/s] in order of the fraction")
     if c["cooling"]:
         q = c["cooling"] = _fill_in(c["cooling"], COOLING, f"{path}: cooling")
         q["channels"] = [_fill_in(x, CHANNEL, f"{path}: cooling: channel {i + 1}") for i, x in enumerate(q["channels"])]
@@ -64,24 +75,35 @@ def load_case(path, output=None) -> dict:
                 raise ValueError(f"{path}: cooling: channel {i + 1}: give either flow_l_min (and the coolant's material file) or h_film")
         for k in ("steel", "coolant"):
             q[k] = q[k] and path.parent / q[k]
+    if np.ndim(c["h_wall"]):
+        x = np.array(c["h_wall"], float)
+        if x.ndim != 2 or x.shape[1] != 2 or len(x) < 2 or (np.diff(x[:, 0]) <= 0).any() or (x[:, 1] <= 0).any():
+            raise ValueError(f"{path}: h_wall is either one value in W/m2K or rows [MPa, W/m2K] in order of the pressure")
     t = [row[0] for row in c["pack_MPa"]]
     if t != sorted(t) or t[0] != 0:
         raise ValueError(f"{path}: pack_MPa needs rows [seconds after filling, MPa] in order of time, starting at 0")
-    c["name"] = c["name"] or path.stem
-    for k in ("stl", "material", "output"):
+    c["name"], c["text"] = c["name"] or path.stem, path.read_text()
+    for k in ("material", "output"):
         c[k] = path.parent / c[k]
+    c["stl"] = [path.parent / x for x in ([c["stl"]] if isinstance(c["stl"], str) else c["stl"])]
+    for r in [*c["gates"], *c["wall_regions"], *([c["cut_off"]] if isinstance(c["cut_off"], dict) else c["cut_off"] or [])]:
+        if r.get("stl"):
+            r["stl"] = path.parent / r["stl"]
     if output is not None:
         c["output"] = Path(output)
     return c
 
 
-def _region(v: shape.Voxels, r: dict, what: str):
-    if set(r) == {"box"}:
+def _region(v: shape.Voxels, r: dict, what: str, unit=1e-3):
+    given = {k for k in ("box", "centre", "radius", "stl") if r.get(k) is not None}
+    if given == {"box"}:
         m = v.select(box=np.array(r["box"], float) * 1e-3)
-    elif set(r) == {"centre", "radius"}:
+    elif given == {"centre", "radius"}:
         m = v.select(sphere=(np.array(r["centre"], float) * 1e-3, float(r["radius"]) * 1e-3))
+    elif given == {"stl"}:
+        m = shape.winding(shape.read_stl(r["stl"], unit), *v.centres()) > 0
     else:
-        raise ValueError(f"{what}: give either `box: [[x, y, z], [x, y, z]]` or `centre` and `radius`, in mm")
+        raise ValueError(f"{what}: give either `box: [[x, y, z], [x, y, z]]`, or `centre` and `radius`, in mm, or `stl`")
     m = m & v.part
     if not m.any():
         raise ValueError(f"{what}: no cell of the part lies there")
@@ -91,40 +113,33 @@ def _region(v: shape.Voxels, r: dict, what: str):
 def mesh(c: dict):
     """Voxels of a case, its gate cells, the cells that remain after the gate is cut off, and remarks on the resolution."""
     from scipy import ndimage
-    v = shape.voxelise(shape.read_stl(c["stl"], c["stl_unit_mm"] * 1e-3), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()})
+    unit = c["stl_unit_mm"] * 1e-3
+    v = shape.voxelise(np.concatenate([shape.read_stl(f, unit) for f in c["stl"]]), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()})
     remarks, (label, n) = [], ndimage.label(v.part)
-    gate = _region(v, c["gate"], "gate")
+    gate = np.logical_or.reduce([_region(v, x, f"gate {i + 1}", unit) for i, x in enumerate(c["gates"])])
     if n > 1:                                                       # cells that touch only along an edge do not exchange melt
         size, home = np.bincount(label.ravel())[1:], np.unique(label[gate])
         lost = 1 - size[home - 1].sum() / size.sum()
         if len(home) > 1 or lost > 0.01:
             raise ValueError(f"on this grid the part falls into {n} separate pieces ({lost:.1%} of it cannot be reached from the gate): use smaller cells")
         v, remarks = v._replace(part=label == home[0]), [f"{lost:.2%} of the volume was cut off by the grid and left out"]
-    part = v.part & ~_region(v, c["cut_off"], "cut_off") if c["cut_off"] else v.part
+    part = v.part.copy()
+    for r in [c["cut_off"]] if isinstance(c["cut_off"], dict) else c["cut_off"] or []:
+        part &= ~_region(v, r, "cut_off", unit)
     across = shape.cells_across(v.part, v.g)
     thin, at_gate = int(np.percentile(across[v.part], 5)), int(across[gate].min())
-    if thin < 8:
-        remarks.append(f"only {thin} cells across the thinnest 5 % of the part: expect pressure errors of about {194 / thin**2:.0f} % there (3 % with 8 cells)")
-    if at_gate < 16:
-        remarks.append(f"only {at_gate} cells across the gate: it will freeze too early, so packing and shrinkage are uncertain; 16 resolve it")
+    if thin < 4:
+        remarks.append(f"only {thin} cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %")
+    if at_gate < 4:
+        remarks.append(f"only {at_gate} cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage")
     if abs(v.fit - 1) > 0.02:
         remarks.append(f"the voxels have {v.fit - 1:+.1%} more volume than the STL surface")
     return v, gate, part, remarks
 
 
-def _walls(part, g):
-    """Cells of the part with at least one face on the mould."""
-    inner = np.ones(part.shape, bool)
-    for ax in range(3):
-        p = np.moveaxis(part, ax, 0)
-        ends = [p[[e]] if g.sym[2 * ax + i] else np.zeros_like(p[[e]]) for i, e in enumerate((0, -1))]
-        p = np.concatenate([ends[0], p, ends[1]])
-        inner &= np.moveaxis(p[:-2] & p[2:], 0, ax)
-    return part & ~inner
-
-
-def mould(c: dict, v: shape.Voxels, doc, eos, log=print):
+def mould(c: dict, v: shape.Voxels, doc, eos, log=print, device=None):
     """Periodic temperature of the mould of a case: the mould, its cycle, a summary and remarks."""
+    from .core.mould import run_cycles
     q, C0, remarks = c["cooling"], 273.15, []
     steel, water = load_yaml(q["steel"]), load_yaml(q["coolant"]) if q["coolant"] else None
     channels, lines = [], []
@@ -140,12 +155,19 @@ def mould(c: dict, v: shape.Voxels, doc, eos, log=print):
         raise ValueError(f"the melt must be above and the coolant below the solidification temperature, {eos.b5 - C0:.0f} C")
     m = build(v.part, v.g, v.origin, np.array(q["block_mm"], float).T.ravel() * 1e-3, channels, k=table_value(steel, "k", T_cool), rhocp=table_value(steel, "density", T_cool) * table_value(steel, "cp", T_cool),
               h_air=q["h_air"], T_air=q["air_C"] + C0, largest=q["largest_cell_mm"] * 1e-3)
-    # The mould sees a part with constant heat capacity, chosen so that the heat from melt to coolant temperature is right.
-    cp_melt, cp_glass = _heat_capacities(doc)
-    cp = (cp_melt * (T_melt - eos.b5) + cp_glass * (eos.b5 - T_cool)) / (T_melt - T_cool)
-    rho = 1 / float(eos.v(1e6 * max(row[1] for row in c["pack_MPa"]), eos.b5))
-    y = run_cycles(m, T_part=T_melt, k_part=value(doc, "k"), rhocp_part=rho * cp, h_contact=c["h_wall"], t_closed=c["eject_s"], t_open=q["open_s"], progress=lambda i, d: log(f"  cycle {i + 1}: change {d:.3g} K"))
-    share, seen = 2 ** sum(v.g.sym), y.wall[:, _walls(v.part, v.g)] - C0
+    # The mould sees a part with constant heat capacity, chosen so that the heat from melt to coolant temperature is right, crystallisation included.
+    (k, cp), T, model = thermal(doc, eos.b5), np.linspace(T_cool, T_melt, 2001), crystal.from_yaml(doc)
+    if model:
+        k, cp = (lambda T, f=f: np.where(T > eos.b5, f[0](T), f[1](T)) for f in (k, cp))
+        latent = float(model.latent(eos.b5)) if callable(model.latent) else model.latent
+    cp = float(np.mean(cp(T))) + (latent / (T_melt - T_cool) if model else 0.0)
+    contact = c["h_wall"]
+    if np.ndim(contact):                                            # at the mean of the packing pressure
+        ts, ps = np.array(c["pack_MPa"], float).T
+        contact = float(np.interp(np.mean(np.interp(np.linspace(0, c["eject_s"], 1001), ts, ps)), *np.array(contact, float).T))
+    rho = float(np.mean([1 / eos.v_partly(1e6 * max(row[1] for row in c["pack_MPa"]), eos.b5, x) for x in (0.0, 1.0)]))      # melt still comes in while it sets
+    y = run_cycles(m, T_part=T_melt, k_part=float(np.mean(k(T))), rhocp_part=rho * cp, h_contact=contact, t_closed=c["eject_s"], t_open=q["open_s"], progress=lambda i, d: log(f"  cycle {i + 1}: change {d:.3g} K"), device=device)
+    share, seen = 2 ** sum(v.g.sym), y.at_skin - C0
     if abs(y.heat_out / y.heat_in - 1) > 0.03:
         remarks.append(f"the mould gives off {y.heat_out / y.heat_in:.3f} times the heat it takes up per cycle: not quite periodic")
     peak = int(seen.mean(1).argmax())
@@ -157,11 +179,50 @@ def mould(c: dict, v: shape.Voxels, doc, eos, log=print):
     return m, y, info, remarks
 
 
-def _heat_capacities(doc):
-    return tuple(value(doc, n if n in doc["params"] else "cp") for n in ("cp_melt", "cp_glass"))
+def _wall_temperature(c, v, cycle, num):
+    """Temperature of the mould next to every cell, in K: a number, or a function of the time that gives it per numbered cell. Regions with a temperature of their own (hot runners)
+    come on top of the calculated or given one."""
+    C0, unit, own = 273.15, c["stl_unit_mm"] * 1e-3, []
+    for i, r in enumerate(c["wall_regions"]):
+        if "wall_C" not in r:
+            raise ValueError(f"wall region {i + 1}: wall_C is missing")
+        own.append((num.index[_region(v, r, f"wall region {i + 1}", unit)], float(r["wall_C"]) + C0))
+    if not cycle and not own:
+        return c["wall_C"] + C0
+    at = num.index[cycle.skin] if cycle else None
+
+    def wall(t):
+        a = cycle.skin_at(t) if cycle else np.float32(c["wall_C"] + C0)
+        T = np.full(num.n, a.mean(), np.float32)
+        if cycle:
+            T[at] = a
+        for cells, x in own:
+            T[cells] = x
+        return T
+    return wall
 
 
-def run(path, *, cell=None, warp=True, output=None, log=partial(print, flush=True)) -> dict:
+def _valves(c, v, F, t_fill=None):
+    """Which gates are open, as a function of (time, filled fraction) for the filling."""
+    masks = F.gates
+    reached = [False] * len(masks)
+
+    def which(t, fraction):
+        out = []
+        for i, x in enumerate(c["gates"]):
+            if x["opens_when_reached"] and not reached[i]:
+                reached[i] = bool((F.flow.state.numpy()[masks[i]] & 6).any())       # melt from another gate has filled one of its cells
+            on = reached[i] if x["opens_when_reached"] else t >= x["opens_s"]
+            out.append(bool(on and (x["closes_s"] is None or t < x["closes_s"])))
+        return out
+    return which
+
+
+def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, log=partial(print, flush=True)) -> dict:
+    from .core import law
+    from .core.device import Device
+    from .core.fill import Filling
+    from .core.pack import Packing
     c = load_case(path, output)
     if cell is not None:
         c["cell_mm"] = cell
@@ -172,94 +233,159 @@ def run(path, *, cell=None, warp=True, output=None, log=partial(print, flush=Tru
     for r in remarks:
         log("  note:", r)
     doc = load_yaml(c["material"])
-    eos, glass = tait_from_yaml(doc), glass_from_yaml(doc) if "glass" in doc else None
+    eos, glass, crystals = tait_from_yaml(doc), solid_from_yaml(doc), crystal.from_yaml(doc)
     if glass is None:
-        remarks.append("the material file has no relaxation data: solidified plastic is a very viscous fluid in the mould, and the stress it freezes in is left out")
+        remarks.append("the material file has neither relaxation data nor E and nu: solidified plastic is a very viscous fluid in the mould, and warpage is not calculated")
+    elif "glass" not in doc:
+        remarks.append("the material file has no relaxation data: the plastic is elastic from the moment it sets, so stress that would relax just below that temperature stays in")
+    if glass is None or "glass" not in doc:
         log("  note:", remarks[-1])
-    k = value(doc, "k")
-    cp_melt, cp_glass = _heat_capacities(doc)
+    k, cp = thermal(doc, eos.b5)
     T_melt, T_room = c["melt_C"] + C0, c["room_C"] + C0
-    t0, tool = time.time(), None
+    dev, tool, cycle = Device(device, threads), None, None
+    t0 = time.time()
     c["output"].mkdir(parents=True, exist_ok=True)
     base = c["output"] / c["name"]
     if c["cooling"]:
-        log("mould temperature over repeated cycles")
-        m, cycle, tool, more = mould(c, v, doc, eos, log)
+        log(f"mould temperature over repeated cycles on {dev.name}")
+        m, cycle, tool, more = mould(c, v, doc, eos, log, dev)
         for r in more:
             log("  note:", r)
         remarks += more
-        wall, coolant = cycle.wall_at, np.array([np.nan, np.nan] + [x.T for x in m.channels])
+        coolant = np.array([np.nan, np.nan] + [x.T for x in m.channels])
         fields = {"start_C": cycle.T_start, "mean_C": cycle.T_mean}
         vtk.write_vtr(f"{base}_tool.vtr", [1e3 * e for e in m.edges], {n: np.where(np.isnan(a), coolant[m.kind], a) - C0 for n, a in fields.items()} | {"kind": m.kind})
-    else:
-        T_wall = c["wall_C"] + C0
-        wall = lambda t: T_wall
-        if not T_melt > eos.b5 > T_wall:
-            raise ValueError(f"the melt must be above and the wall below the solidification temperature, {eos.b5 - C0:.0f} C")
-    law = lambda cap: viscosity_from_yaml(doc, eta_max=cap)
-    flow = c["flow_cm3_s"] * 1e-6 / share if c["flow_cm3_s"] else float(cavity.sum() * g.vol / c["fill_time_s"])
-    show = lambda *n: (lambda s, d: log(f"  {s:5d}  " + "  ".join(f"{q} {d[q]:.4g}" for q in n)))
+    elif not T_melt > eos.b5 > c["wall_C"] + C0:
+        raise ValueError(f"the melt must be above and the wall below the solidification temperature, {eos.b5 - C0:.0f} C")
     t_mould = time.time()
-    log("filling")
-    fr = fill(cavity, gate, flow, g, law(1e6), T_melt=T_melt, T_wall=wall, h_wall=c["h_wall"], k=k, rhocp=cp_melt / float(eos.v(2e7, T_melt)), stop_fraction=0.999, progress=show("fraction", "p_gate", "krylov", "residual"))
-    if fr.status != "ok":
-        raise RuntimeError(f"filling ended with status {fr.status!r}")
-    t1, t_fill, p0 = time.time(), float(fr.history["t"][-1]), float(fr.p[gate].mean())
+    F = Filling(cavity, [_region(v, x, f"gate {i + 1}", c["stl_unit_mm"] * 1e-3) for i, x in enumerate(c["gates"])], g.sym, g[:3], lambda d: law.from_yaml(d, doc), T_melt=T_melt, T_wall=0.0, k=k,
+                rhocp=float((cp[0] if crystals else cp)(T_melt)) / float(eos.v(2e7, T_melt)), cp=cp, h_wall=[[1e6 * p, h] for p, h in c["h_wall"]] if np.ndim(c["h_wall"]) else c["h_wall"], crystals=crystals, device=dev)
+    wall = F.T_wall = _wall_temperature(c, v, cycle, F.num)
+    show = lambda *n: (lambda s, d: log(f"  {s:5d}  " + "  ".join(f"{q} {d[q]:.4g}" for q in n)))
+    log(f"filling on {dev.name}")
+    if np.ndim(c["flow_cm3_s"]):
+        x, y = np.array(c["flow_cm3_s"], float).T
+        flow = lambda t, frac: float(np.interp(frac, x, y)) * 1e-6 / share
+    else:
+        flow = c["flow_cm3_s"] * 1e-6 / share if c["flow_cm3_s"] else float(cavity.sum() * g.vol / c["fill_time_s"])
     ts, ps = np.array(c["pack_MPa"], float).T
-    hold = lambda t: float(p0 + (np.interp(t, ts, ps) * 1e6 - p0) * min(1.0, t / num["ramp_s"]))
+    begin = {}
+
+    def hold(t):                                                    # t: since switch-over. The pressure goes from the last one to the profile within ramp_s
+        return float(begin["p"] + (np.interp(t, ts, ps) * 1e6 - begin["p"]) * min(1.0, t / num["ramp_s"]))
+
+    def switch(t, frac, p):
+        q = c["switch_over"]
+        now = (q["filled"] is not None and frac >= q["filled"]) or (q["pressure_MPa"] is not None and p >= q["pressure_MPa"] * 1e6) or (q["time_s"] is not None and t >= q["time_s"])
+        if now:
+            begin.update(p=p, t=t)
+        return now
+
+    open_at = _valves(c, v, F)
+    fr = F.run(flow, open_gates=open_at, p_limit=np.inf if c["pressure_limit_MPa"] is None else c["pressure_limit_MPa"] * 1e6, stop_fraction=0.999, switch=switch if c["switch_over"] else None, hold=hold,
+               progress=show("fraction", "p_gate", "krylov"))
+    box, hf = F.num.unpack, fr.history
+    t1, t_fill = time.time(), float(hf["t"][-1])
+    if fr.status not in ("ok", "short shot"):
+        raise RuntimeError(f"filling ended with status {fr.status!r}")
+    nan = lambda a: np.where(cavity, box(a), np.nan)
+    velocity = np.where(cavity[..., None], box(fr.speed), 0.0)
+    traps = [t for t in results.air_traps(cavity, nan(fr.fill_time), g, v.origin)]
+    clamp = share // (2 if g.sym[4] or g.sym[5] else 1)             # a plane of symmetry normal to z does not add area
+    out = {"name": c["name"], "device": dev.name, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
+           "status": fr.status, "filled": float(hf["fraction"][-1]), "fill_time_s": t_fill, "switch_over_s": F.t_switch, "pressure_at_95pct_filled_MPa": float(np.interp(0.95, hf["fraction"], hf["p_gate"]) / 1e6),
+           "injection_pressure_max_MPa": float(hf["p_gate"].max() / 1e6), "coldest_during_filling_C": float(hf["T_min"].min() - C0), "shear_rate_max_1_s": float(hf["rate_max"].max()),
+           "shear_stress_99_9pct_MPa": float(np.nanpercentile(nan(fr.peak_stress), 99.9) / 1e6), "air_traps": [{"at_mm": [1e3 * x for x in t.at], "closes_s": t.time} for t in traps[:20]]}
+    angle = results.weld_lines(cavity, velocity, g)
+    cells = {"fill_time_s": nan(fr.fill_time), "front_temperature_C": nan(fr.T_front) - C0, "shear_rate_max_1_s": nan(fr.peak_rate), "shear_stress_max_MPa": nan(fr.peak_stress) / 1e6, "weld_line_meeting_angle_deg": angle,
+             "wall_thickness_mm": np.where(cavity, results.thickness(cavity, g), np.nan) * 1e3}
+    out["weld_line_cells"] = int(np.isfinite(angle).sum())
+    history = {"fill": {q: hf[q] for q in ("t", "fraction", "p_gate", "flow")} | {"clamp_force_kN": clamp * hf["opening_force"] / 1e3, "T_max_C": hf["T_max"] - C0}}
+    failed, steps = [int(hf["failed"].sum())], len(hf["t"])
+    from .warpage import voxel_mesh
+
+    view = dict(cavity=cavity, spacing=g[:3], sym=g.sym, origin=v.origin, fields=cells)
+
+    def write():
+        nodes, hexes, ijk = voxel_mesh(cavity, g)
+        vtk.write_vtu(f"{base}_mould.vtu", 1e3 * (nodes + v.origin), hexes, cell_data={n: a[tuple(ijk.T)] for n, a in cells.items()})
+        out.update(history=history, remarks=remarks)
+        if tool:
+            out["mould"] = tool
+
+    if fr.status == "short shot":
+        remarks.append(f"short shot: the melt stops with {hf['fraction'][-1]:.1%} of the cavity filled. Packing and warpage were not calculated")
+        out["clamp_force_max_kN"] = float(history["fill"]["clamp_force_kN"].max())
+        out["wall_time_s"] = {"mould": t_mould - t0, "fill": t1 - t_mould}
+        write()
+        return _report(c, out, log, view)
     log("packing and cooling")
+    if not begin:
+        begin.update(p=F.p_gate, t=t_fill)
+    late = t_fill - begin["t"]                                      # packing pressure has acted since then
     # The mould opens in z by a length per pascal; relative to the wall thickness, which is taken as the thickness at the thin places.
     give = c["mould_compliance_um_per_MPa"] * 1e-12 / (np.percentile(shape.cells_across(cavity, g)[cavity], 5) * g.dz)
-    pr = pack(cavity, gate, fr.f, fr.T, fr.p, g, law(num["eta_max"]), eos, hold, T_melt=T_melt, T_wall=lambda t: wall(t_fill + t), h_wall=c["h_wall"], k=k, cp=lambda T: jnp.where(T > eos.b5, cp_melt, cp_glass),
-              glass=glass, give=float(give), eta_solid=num["eta_solid"], t_end=c["eject_s"] - t_fill, dt_max=num["dt_max"], progress=show("t", "p_gate", "p_max", "solid", "krylov", "residual"))
-    t2, h, hf = time.time(), pr.history, fr.history
+    P = Packing(F, eos, cp, glass=glass, thin=shape.across_wall(cavity, g) if glass else None, give=float(give), eta_solid=num["eta_solid"], cap_solid=num["eta_max"])
+    valve = lambda t: np.logical_or.reduce([a & o for a, o in zip(F.gates, open_at(t_fill + t, 1.0))])
+    pr = P.run(lambda t: hold(late + t), gate=valve, t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], progress=show("t", "p_gate", "p_max", "solid", "krylov"))
+    t2, h = time.time(), pr.history
     if pr.status != "ok":
         raise RuntimeError(f"packing ended with status {pr.status!r}")
     soft = float((part & ~np.isfinite(pr.p_freeze)).sum() / part.sum())
     if soft:
         remarks.append(f"{soft:.1%} of the part is still melt at ejection: the warpage below assumes that it has solidified without pressure")
-    bad = int((hf["residual"] > 1e-4).sum()), int((h["residual"] > 1e-4).sum())
-    if max(bad):
-        remarks.append(f"{bad[0]} filling and {bad[1]} packing steps did not reach the tolerance; worst residual {max(hf['residual'].max(), h['residual'].max()):.1e}")
-    out = {"name": c["name"], "device": jax.devices()[0].device_kind, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
-           "fill_time_s": t_fill, "pressure_at_95pct_filled_MPa": float(np.interp(0.95, hf["fraction"], hf["p_gate"]) / 1e6), "coldest_during_filling_C": float(hf["T_min"].min() - C0), "hottest_C": float(max(hf["T_max"].max(), h["T_max"].max()) - C0),
-           "gate_frozen_s": float(t_fill + np.nanmax(np.where(gate, pr.t_freeze, np.nan))) if np.isfinite(pr.t_freeze[gate]).all() else None, "solid_at_ejection": 1 - soft,
-           "part_mass_g": 1e3 * share * float(pr.mass[part].sum()), "history": {"fill": {q: hf[q] for q in ("t", "fraction", "p_gate")}, "pack": {q: h[q] for q in ("t", "p_gate", "p_max", "mass", "solid")}}}
-    cells = {"fill_time_s": fr.fill_time, "solid_after_s": t_fill + pr.t_freeze, "pressure_at_solidification_MPa": pr.p_freeze / 1e6, "temperature_at_ejection_C": pr.T - C0,
-             "volumetric_shrinkage_percent": 100 * (1 - np.where(cavity, pr.mass, 1) * float(eos.v(0.0, T_room)) / g.vol)}
-    from .elastic_backend import voxel_mesh
-    nodes, hexes, ijk = voxel_mesh(cavity, g)
-    vtk.write_vtu(f"{base}_mould.vtu", 1e3 * (nodes + v.origin), hexes, cell_data={n: a[tuple(ijk.T)] for n, a in cells.items()})
+    failed.append(int(h["failed"].sum()))
+    if max(failed):
+        remarks.append(f"{failed[0]} solves in {steps} filling steps and {failed[1]} in {len(h['t'])} packing steps did not reach the tolerance")
+    history["pack"] = {q: h[q] for q in ("t", "p_gate", "p_max", "mass", "solid")} | {"clamp_force_kN": clamp * h["opening_force"] / 1e3, "T_max_C": h["T_max"] - C0}
+    closed = results.sealed(cavity, part, gate & ~part if (gate & ~part).any() else gate, pr.t_freeze)
+    out |= {"clamp_force_max_kN": float(max(history["fill"]["clamp_force_kN"].max(), history["pack"]["clamp_force_kN"].max())), "hottest_C": float(max(hf["T_max"].max(), h["T_max"].max()) - C0),
+            "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft,
+            "part_mass_g": 1e3 * share * float(pr.mass[part].sum()), "shot_mass_g": 1e3 * share * float(pr.mass[cavity].sum())}
+    cells |= {"solid_after_s": t_fill + pr.t_freeze, "pressure_at_solidification_MPa": pr.p_freeze / 1e6, "temperature_at_ejection_C": np.where(cavity, pr.T, np.nan) - C0,
+              "volumetric_shrinkage_percent": np.where(cavity, 100 * (1 - np.where(cavity, pr.mass, 1) * (float(eos.v(0.0, T_room)) if crystals is None else np.asarray(eos.v_partly(0.0, T_room, pr.crystallised))) / g.vol), np.nan)}
+    if crystals:
+        cells["crystallised_share"] = np.where(cavity, pr.crystallised, np.nan)
+        out["crystallised_share"] = {"min": float(pr.crystallised[part].min()), "mean": float(pr.crystallised[part].mean())}
+    if pr.void is not None:
+        cells["missing_depth_um"] = np.where(cavity, 1e6 * results.missing_depth(cavity, pr.void, g), np.nan)
+        out["missing_depth_max_um"] = float(np.nanmax(cells["missing_depth_um"][part]))
     if tool:
-        out["mould"] = tool
-    out |= {"wall_time_s": {"mould": t_mould - t0, "fill": t1 - t_mould, "pack": t2 - t1}, "remarks": remarks}
-    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack))
-    if warp:
-        _eject(c, doc, state, out, log)
-    else:
-        np.savez_compressed(f"{base}_state.npz", **state)
-    return _report(c, out, log)
+        cells["mould_surface_C"] = np.full(cavity.shape, np.nan)
+        cells["mould_surface_C"][cycle.skin] = cycle.at_skin.mean(0) - C0
+    write()
+    out["wall_time_s"] = {"mould": t_mould - t0, "fill": t1 - t_mould, "pack": t2 - t1}
+    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | (dict(crystallised=pr.crystallised) if crystals else {})
+    if warp and glass is not None:
+        view |= {"part": part, "warped": _eject(c, doc, state, out, log, dev)}
+    elif glass is not None:
+        np.savez_compressed(f"{base}_state.npz", **state, cavity=cavity, **{f"field_{n}": a[cavity] for n, a in cells.items()})
+    return _report(c, out, log, view)
 
 
-def finish(path, *, output=None, log=partial(print, flush=True)) -> dict:
-    """The elastic step for a run that was made with warp=False, e.g. on a GPU server without jax-fem."""
+def finish(path, *, output=None, device=None, threads=None, log=partial(print, flush=True)) -> dict:
+    """The elastic step for a run that was made with warp=False."""
+    from .core.device import Device
     c = load_case(path, output)
     base = c["output"] / c["name"]
     out = json.loads(Path(f"{base}.json").read_text())
     with np.load(f"{base}_state.npz") as f:
-        _eject(c, load_yaml(c["material"]), dict(f), out, log)
-    return _report(c, out, log)
+        s = dict(f)
+    fields = {n[6:]: np.full(s["cavity"].shape, np.nan) for n in s if n.startswith("field_")}
+    for n, a in fields.items():
+        a[s["cavity"]] = s[f"field_{n}"]
+    warped = _eject(c, load_yaml(c["material"]), s, out, log, Device(device, threads))
+    return _report(c, out, log, dict(cavity=s["cavity"], spacing=s["spacing"], sym=s["sym"], origin=s["origin"], fields=fields, part=s["part"], warped=warped))
 
 
-def _eject(c, doc, state, out, log):
-    """Free shrinkage and warpage after ejection; adds its numbers to `out` and writes the part."""
-    from .elastic_backend import form_error, release, warp as elastic
+def _eject(c, doc, state, out, log, dev):
+    """Free shrinkage and warpage after ejection; adds its numbers to `out`, writes the part, and returns what the web page shows of it."""
+    from .warpage import form_error, release
+    how = c["numerics"]["elastic"]
     log("ejection and warpage")
     t0, g, part, T_room, eos = time.time(), Spacing(*(float(h) for h in state["spacing"]), tuple(bool(b) for b in state["sym"])), state["part"], c["room_C"] + 273.15, tait_from_yaml(doc)
-    if "stress" in state:
-        w = release(part, g, PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack")), eos, glass_from_yaml(doc), T_room, give=float(state["give"]))
-    else:
-        w = elastic(part, g, np.where(part, np.asarray(frozen_strain(eos, np.nan_to_num(state["p_freeze"]), T_room)), 0.0), E=value(doc, "E_glass"), nu=value(doc, "nu_glass"))
+    w = release(part, g, PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised")), eos,
+                solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, **({"device": dev} if how == "warp" else {}))
     s, left, weight = form_error(w, g)
     size = np.linalg.norm(left, axis=1)
     dev = w.stress - np.trace(w.stress, axis1=1, axis2=2)[:, None, None] / 3 * np.eye(3)
@@ -268,15 +394,17 @@ def _eject(c, doc, state, out, log):
     vtk.write_vtu(f"{c['output'] / c['name']}_part.vtu", 1e3 * (w.nodes + state["origin"]), w.cells, point_data={"displacement_mm": 1e3 * w.displacement, "warpage_mm": 1e3 * left},
                   cell_data={"stress_MPa": w.stress / 1e6, "von_mises_MPa": mises / 1e6})
     out["wall_time_s"]["warp"] = time.time() - t0
+    return {"displacement": w.displacement, "warpage": left, "von_mises": mises}
 
 
-def _report(c, out, log):
+def _report(c, out, log, view):
     base = c["output"] / c["name"]
+    report.write(f"{base}.html", out, **view, case_text=c["text"])
     Path(f"{base}.json").write_text(json.dumps(out, indent=1, default=lambda o: np.round(np.asarray(o, float), 9).tolist()))
     for n, x in out.items():
-        if n not in ("history", "remarks", "name", "mould"):
+        if n not in ("history", "remarks", "name", "mould", "air_traps"):
             log(f"  {n}: {x if not isinstance(x, float) else format(x, '.5g')}")
     for r in out["remarks"]:
         log("  note:", r)
-    log("  written:", ", ".join(f"{base}{e}" for e in [".json", "_mould.vtu"] + ["_part.vtu" if "warp" in out["wall_time_s"] else "_state.npz"] + ["_tool.vtr"] * ("mould" in out)))
+    log("  written:", ", ".join(f"{base}{e}" for e in [".html", ".json", "_mould.vtu"] + (["_part.vtu"] if "warp" in out["wall_time_s"] else ["_state.npz"] if Path(f"{base}_state.npz").exists() else []) + ["_tool.vtr"] * ("mould" in out)))
     return out

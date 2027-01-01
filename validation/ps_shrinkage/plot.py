@@ -1,4 +1,4 @@
-"""Figure for docs/validation.md from the result files in this directory.   python validation/ps_shrinkage/plot.py [--dx 10 --nz 16 --dt 0.2]"""
+"""Figure for docs/validation.md from the result files in this directory.   python validation/ps_shrinkage/plot.py [--dx 5 --nz 24 --dt 0.1]"""
 import argparse
 import csv
 import json
@@ -34,9 +34,9 @@ def table(dx, nz, dt):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dx", type=float, default=10.0)
-    ap.add_argument("--nz", type=int, default=16)
-    ap.add_argument("--dt", type=float, default=0.2)
+    ap.add_argument("--dx", type=float, default=5.0)
+    ap.add_argument("--nz", type=int, default=24)
+    ap.add_argument("--dt", type=float, default=0.1)
     a = ap.parse_args()
     T = table(a.dx, a.nz, a.dt)
     base = T[1.2, 1.2e-12]

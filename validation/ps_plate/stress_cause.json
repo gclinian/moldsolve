@@ -1,9 +1,11 @@
 {
   "provenance": {
-    "git_commit": "57b787b09e1254071911c34520651ad70fe46922",
+    "git_commit": "cd7f59ede9afa6308d658de6ba24c37bc76de16c",
     "git_dirty": true,
     "python": "3.12.3",
     "packages": {
+      "warp-lang": "1.20.1",
+      "numba": "0.68.1",
       "jax": "0.12.2",
       "jaxlib": "0.12.2",
       "numpy": "2.5.5",

@@ -1,16 +1,17 @@
 # Comparison with published experiments
 
-Three moulding experiments from the literature. The material data come from the papers, the measured points were read from their figures (`data/literature/`, with reading errors). **No parameter was fitted to these measurements, but none of the comparisons was blind**: the measured values were known, and some inputs are not used as printed. Each section says which. Version 0.1.1 corrected how the solid comes off the mould wall and when it counts as solid. This brought the solver into agreement with an independent one-dimensional model, and moved the ABS stress and the shrinkage at low pressure **away** from the measurements. The result files are next to the scripts in `validation/`; the `git_commit` in them belongs to the development repository, which is not public.
+Four moulding experiments from the literature. The material data come from the papers, the measured points were read from their figures (`data/literature/`, with reading errors) or, for polyethylene, come with the authors' files. **No parameter was fitted to these measurements, but none of the comparisons was blind**: the measured values were known, and some inputs are not used as printed. Each section says which. All numbers here are from version 0.2.0. The result files are next to the scripts in `validation/`; the `git_commit` in them belongs to the development repository, which is not public. Computing times are for 8 cores of a Ryzen 7 8700G.
 
 | Experiment | Compared | Result |
 |---|---|---|
-| [Polystyrene plate](#1-polystyrene-plate) | cavity pressure, residual stress | pressure 1.8 and 1.3 MPa rms; stress of the right shape, peak 2.6 times too large |
-| [ABS strip](#2-abs-strip) | cavity pressure, residual stress, milled curvature | pressure 1.1 and 1.2 MPa rms; peak stress 1.4 to 1.5 times too large, core 2.6 times |
-| [Shrinkage of a polystyrene plate](#3-shrinkage-of-a-polystyrene-plate) | shrinkage in 11 conditions | 0.11 and 0.16 percentage points rms (measured 0.27 to 0.68 %); the effect of the packing pressure is 50 to 60 % of the measured one |
+| [Polystyrene plate](#1-polystyrene-plate) | cavity pressure, residual stress | pressure 2.1 and 0.8 MPa rms at peaks of 47 and 43 MPa; stress of the right shape, peak 2.4 times too large |
+| [ABS strip](#2-abs-strip) | cavity pressure, residual stress, milled curvature | pressure 1.7 and 2.8 MPa rms at peaks of 44 to 47 MPa; peak stress 1.4 to 1.5 times too large, core 2.8 times |
+| [Shrinkage of a polystyrene plate](#3-shrinkage-of-a-polystyrene-plate) | shrinkage in 11 conditions | 0.12 and 0.16 percentage points rms (measured 0.27 to 0.68 %); the effect of the packing pressure is 50 to 60 % of the measured one |
+| [Polyethylene plate](#4-polyethylene-plate) | cavity pressure, with crystallisation | 4 to 5 MPa rms at peaks of 57 and 59 MPa; the pressure falls to half within 0.3 s of the measured time |
 
 ## 1. Polystyrene plate
 
-Zoetelief, Douven, Ingen Housz, *Polym. Eng. Sci.* **36**, 1886 (1996), [10.1002/pen.10585](https://doi.org/10.1002/pen.10585), specimen A: 80 × 35 × 2 mm with a 35 mm fan gate, Styron 678E, melt 473 K, walls 328 K. Input: the pressure measured at the entrance (P1). `python validation/ps_plate/run.py --nz 24 --beta 43.45 --mould 2`, about a minute.
+Zoetelief, Douven, Ingen Housz, *Polym. Eng. Sci.* **36**, 1886 (1996), [10.1002/pen.10585](https://doi.org/10.1002/pen.10585), specimen A: 80 × 35 × 2 mm with a 35 mm fan gate, Styron 678E, melt 473 K, walls 328 K. Input: the pressure measured at the entrance (P1). `python validation/ps_plate/run.py --nz 24 --beta 43.45 --mould 2`, about 6 seconds.
 
 ![Polystyrene plate](figures/ps_plate.png)
 
@@ -23,17 +24,17 @@ Zoetelief, Douven, Ingen Housz, *Polym. Eng. Sci.* **36**, 1886 (1996), [10.1002
 |---|---|---|---|
 | measured | | | −2.5 |
 | calculated by the authors | | | −9.5 |
-| **both changes** | **1.8** | **1.3** | **−6.4** |
-| viscosity coefficient at its limits | 2.8 / 4.0 | 1.6 / 2.4 | −6.1 / −6.8 |
-| mould as printed | 8.7 | 2.6 | −7.9 |
-| viscosity as printed | 8.8 | 5.0 | −7.2 |
-| both as printed | 11.0 | 5.9 | −7.5 |
+| **both changes** | **2.1** | **0.8** | **−5.9** |
+| viscosity coefficient at its limits | 4.8 / 2.0 | 2.4 / 1.9 | −5.6 / −6.5 |
+| mould as printed | 7.0 | 2.3 | −7.6 |
+| viscosity as printed | 8.2 | 4.8 | −7.4 |
+| both as printed | 11.0 | 5.7 | −7.6 |
 
-After the gate has frozen, the remaining pressure depends on the elasticity of the mould: a rigid mould gives 0 instead of 8 MPa at 26 s. Between 24 and 32 cells over the half thickness the errors change by 0.1 MPa.
+After the gate has frozen, the remaining pressure depends on the elasticity of the mould: a rigid mould gives 0 instead of 10.6 MPa at 26 s (measured 10.8). With 16, 24 or 32 cells over the half thickness the errors are the same within 0.1 MPa.
 
 ## 2. ABS strip
 
-Same paper, specimen B: 300 × 75 × 2.5 mm, Novodur P2X, melt 513 K, walls at 325 and 321 K. `python validation/abs_strip/run.py --nz 50 --mould 2`, about 9 minutes.
+Same paper, specimen B: 300 × 75 × 2.5 mm, Novodur P2X, melt 513 K, walls at 325 and 321 K. `python validation/abs_strip/run.py --nz 50 --mould 2`, about 30 seconds.
 
 ![ABS strip](figures/abs_strip.png)
 
@@ -44,16 +45,16 @@ Same paper, specimen B: 300 × 75 × 2.5 mm, Novodur P2X, melt 513 K, walls at 3
 | Run | P2, rms (MPa) | P3, rms (MPa) | Smallest stress on either side (MPa) | Core (MPa) |
 |---|---|---|---|---|
 | measured | | | −8.2 / −7.2 | 1.7 |
-| calculated by the authors | 4.0 | 4.5 | −13.4 / −13.7 | 3.6 |
-| **50 cells** | **1.1** | **1.2** | **−11.7 / −11.1** | **4.4** |
-| 30 cells | 1.0 | 1.3 | −11.2 / −11.0 | 4.1 |
-| mould as printed | 5.5 | 4.8 | −12.7 / −12.2 | 3.4 |
-| one-dimensional model, pressure of the 50-cell run | | | −11.5 / −11.0 | 4.5 |
+| calculated by the authors | 3.9 | 3.0 | −13.4 / −13.7 | 3.6 |
+| **50 cells** | **1.7** | **2.8** | **−11.5 / −10.9** | **4.8** |
+| 30 cells | 1.7 | 2.8 | −11.1 / −10.7 | 4.6 |
+| mould as printed | 5.0 | 4.7 | −12.6 / −12.1 | 3.6 |
+| one-dimensional model, pressure of the 50-cell run | | | −11.2 / −10.8 | 4.6 |
 | one-dimensional model, measured pressure | | | −10.9 / −10.7 | 3.6 |
 
-Pressures are compared after 1.5 s. With the point at 1.2 s, where the pressure rises by 10 MPa in a few hundredths of a second, the errors are 1.5 and 3.0 MPa. The measurements again favour the softer mould, but here the authors' own curve lies closer to the printed compliance, so the reading remains open.
+Most of the error at P3 comes from a single point at 1.2 s, where the pressure rises by 10 MPa in a few hundredths of a second; without it the errors are 1.5 and 1.1 MPa. (The errors of the authors' curves are given without that point.) The measurements again favour the softer mould, but here the authors' own curve lies closer to the printed compliance, so the reading remains open.
 
-The curvature of the milled bars, which is the raw measurement behind the stress, is 1.3 to 3.3 times too large. The bow of the whole strip is 0.085 1/m, measured 0.12 to 0.19 1/m: a small difference of large numbers.
+The curvature of the milled bars, which is the raw measurement behind the stress, is 1.3 to 3.4 times too large (where it exceeds 0.3 1/m). The bow of the whole strip is 0.086 1/m, measured 0.12 to 0.19 1/m: a small difference of large numbers.
 
 ## Why is the residual stress too large?
 
@@ -61,7 +62,7 @@ The curvature of the milled bars, which is the raw measurement behind the stress
 
 A separate one-dimensional model with the *measured* cavity pressure as input (`validation/ps_plate/stress_cause.py`, 10 s) gives:
 
-- the same stress as the 3-D solver (−6.2 against −6.4 MPa), and the authors' curve (−9.8 against −9.5) under their assumption that pressure does not shift the relaxation. So neither the solver nor the pressure is the cause;
+- the same stress as the 3-D solver (−6.2 against −5.9 MPa), and the authors' curve (−9.8 against −9.5) under their assumption that pressure does not shift the relaxation. So neither the solver nor the pressure is the cause;
 - a curvature that is also too large, so the polynomial fit used to get from curvature to stress is not the cause;
 - no better agreement for a relaxation temperature 10 K lower or higher, storage for 12 days, less heat transfer to the mould, or a finer grid. Halving the pressure would do it, but the pressure was measured.
 
@@ -69,20 +70,38 @@ The strain frozen in by pressure can be checked without any milling: it also mak
 
 ## 3. Shrinkage of a polystyrene plate
 
-Jansen, van Dijk, Husselman, *Polym. Eng. Sci.* **38**, 838 (1998), [10.1002/pen.10249](https://doi.org/10.1002/pen.10249) ([open copy](https://ris.utwente.nl/ws/files/6399822/Jansen98effect.pdf)): 300 × 120 × 2.4 mm, film gate, PS 678E, measured two days after moulding. The material file is that of section 1, from another laboratory, unchanged. `python validation/ps_shrinkage/run.py --vary packing_MPa --value 70 --dx 5 --nz 24`, about 6 minutes.
+Jansen, van Dijk, Husselman, *Polym. Eng. Sci.* **38**, 838 (1998), [10.1002/pen.10249](https://doi.org/10.1002/pen.10249) ([open copy](https://ris.utwente.nl/ws/files/6399822/Jansen98effect.pdf)): 300 × 120 × 2.4 mm, film gate, PS 678E, measured two days after moulding. The material file is that of section 1, from another laboratory, unchanged. `python validation/ps_shrinkage/run.py --vary packing_MPa --value 70`, about 20 seconds.
 
 ![Shrinkage](figures/ps_shrinkage.png)
 
-**Not given in the paper**, so the result is a range: the thickness of the gate (1.2 mm assumed), the elasticity of the mould (1.2e-12 m/Pa, that of the ABS mould), the pressure lost before the cavity (none assumed). The elasticity of the mould matters most: between the lowest and the highest packing pressure the shrinkage falls by 0.37 to 0.41 percentage points in the measurement, by 0.21 in the calculation, and by only 0.07 with a rigid mould.
+**Not given in the paper**, so the result is a range: the thickness of the gate (1.2 mm assumed), the elasticity of the mould (1.2e-12 m/Pa, that of the ABS mould), the pressure lost before the cavity (none assumed). The elasticity of the mould matters most: between the lowest and the highest packing pressure the shrinkage falls by 0.37 to 0.41 percentage points in the measurement, by 0.22 in the calculation, and by only 0.08 with a rigid mould.
 
-| Packing (MPa) | Measured, along / across (%) | Calculated, 5 mm × 24 cells (%) | Calculated, 10 mm × 16 cells (%) |
+| Packing (MPa) | Measured, along / across (%) | Calculated, along / across (%) | Calculated, rigid mould (%) |
 |---|---|---|---|
-| 5.8 | 0.65 / 0.68 | 0.476 / 0.476 | 0.477 / 0.478 |
-| 35 | 0.57 / 0.65 | 0.448 / 0.451 | 0.451 / 0.452 |
-| 58.3 | 0.31 / 0.31 | 0.345 / 0.349 | 0.360 / 0.362 |
-| 70 | 0.28 / 0.27 | 0.264 / 0.268 | 0.279 / 0.281 |
+| 5.8 | 0.65 / 0.68 | 0.476 / 0.476 | 0.476 / 0.477 |
+| 35 | 0.57 / 0.65 | 0.446 / 0.450 | 0.454 / 0.456 |
+| 58.3 | 0.31 / 0.31 | 0.337 / 0.344 | 0.421 / 0.425 |
+| 70 | 0.28 / 0.27 | 0.256 / 0.263 | 0.398 / 0.405 |
 
-- The calculation hardly reacts to injection speed, melt temperature and mould temperature (0.45 to 0.47 %). The measured values change by 0.05 to 0.17; the authors give up to 0.05 as the error of the measurement.
+- The calculation hardly reacts to injection speed, melt temperature and mould temperature (0.44 to 0.45 %). The measured values change by 0.05 to 0.17; the authors give up to 0.05 as the error of the measurement.
 - At low pressure the calculated shrinkage is too small. The free contraction from the glass transition to room temperature is 0.59 %; relaxation just below the transition reduces it to 0.475 % in the one-dimensional model. Ageing after moulding, which adds about 0.05 and 0.035 between 20 minutes and two days, is not modelled.
-- With the same pressure, the one-dimensional model gives 0.475, 0.450, 0.354 and 0.268 %. So the deviation at low pressure comes from the assumptions or the material data, not from the 3-D solution. (Version 0.1.0 gave 0.51 and 0.48 % at 5.8 and 35 MPa, closer to the measurement, because the wall wrongly held the part across its thickness.)
+- With the same pressure, the one-dimensional model gives 0.475, 0.450, 0.354 and 0.268 %. So the deviation at low pressure comes from the assumptions or the material data, not from the 3-D solution.
 - In the plane the part is taken to stick to the mould until ejection. This is the usual assumption; it was not checked.
+
+## 4. Polyethylene plate
+
+Krebelj, Krebelj, Halilovič, Mole, *Polymers* **13**, 138 (2021), [10.3390/polym13010138](https://doi.org/10.3390/polym13010138) (open access): 75.75 × 35.43 × 1.21 mm, high-density polyethylene Sabic M80064, melt 493 K, mould 323 K. Input: the pressure measured near the gate (P1). Compared: the pressures further along the flow. `python validation/hdpe_plate/run.py --nz 24`, about 4 seconds.
+
+![Polyethylene plate](figures/hdpe_plate.png)
+
+The crystallisation kinetics (Schneider's equations), the contact between plastic and mould as a function of pressure, and the elasticity of the mould are those of the paper. The authors took contact, elasticity and part of the kinetics from the literature and fitted the other kinetic parameters to calorimetry, not to the cavity pressure. One coefficient of the p-v-T data is a misprint and was corrected (b7, see the material file).
+
+| Run | P2, rms (MPa) | P3, rms (MPa) | P2 down to half (s) | P3 down to half (s) |
+|---|---|---|---|---|
+| measured | | | 2.98 | 2.65 |
+| 12 cells across the thickness | 5.0 | 4.3 | 3.05 | 2.70 |
+| **24 cells** | **4.0** | **4.0** | **3.15** | **2.80** |
+| 48 cells | 4.1 | 4.6 | 3.25 | 2.90 |
+| 24 cells, without kinetics and heat of crystallisation | 27.8 | 26.4 | 1.65 | 1.50 |
+
+The peak pressure is 3 MPa too low, and the pressure falls more evenly than measured. The paper gives calculated curves only in figures; they were not read off. Shrinkage and warpage of this plate were not measured.

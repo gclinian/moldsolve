@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from moldsolve.fill3d import _advance, fill, front_blocks
-from moldsolve.flow3d import Spacing, Vel, solve_flow, solve_stokes
+from moldsolve.reference.fill3d import _advance, fill, front_blocks
+from moldsolve.grid import Spacing
+from moldsolve.reference.flow3d import Vel, solve_flow, solve_stokes
 from moldsolve.rheology import cross_exp, newtonian, power_law
 
 H = 0.002

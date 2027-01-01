@@ -6,11 +6,12 @@ import json
 import os
 import platform
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("jax", "jaxlib", "numpy", "scipy", "jax-fem", "pyamg")
+PACKAGES = ("warp-lang", "numba", "numpy", "scipy", "jax", "jaxlib", "jax-fem", "pyamg")
 
 
 def _git(*args: str) -> str:
@@ -28,11 +29,8 @@ def provenance(*, seed: int | None, source: str) -> dict:
             versions[p] = md.version(p)
         except md.PackageNotFoundError:
             pass
-    try:
-        import jax
-        devices = sorted({d.device_kind for d in jax.devices()})
-    except Exception:
-        devices = []
+    jax = sys.modules.get("jax")                # only if the calculation used it
+    devices = sorted({d.device_kind for d in jax.devices()}) if jax else []
     return {"git_commit": os.environ.get("MOLDSOLVE_COMMIT") or _git("rev-parse", "HEAD"),
             "git_dirty": bool(_git("status", "--porcelain")), "python": platform.python_version(),
             "packages": versions, "devices": devices, "seed": seed, "source": source}

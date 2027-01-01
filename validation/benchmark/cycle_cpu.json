@@ -1,0 +1,137 @@
+{
+  "provenance": {
+    "git_commit": "cd7f59ede9afa6308d658de6ba24c37bc76de16c",
+    "git_dirty": true,
+    "python": "3.12.3",
+    "packages": {
+      "warp-lang": "1.20.1",
+      "numba": "0.68.1",
+      "jax": "0.12.2",
+      "jaxlib": "0.12.2",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "optiland": "0.7.1",
+      "mitsuba": "3.10.0",
+      "gmsh": "4.15.2",
+      "jax-fem": "0.1.0",
+      "torch": "2.16.0+cpu",
+      "botorch": "0.19.0",
+      "pymoo": "0.6.2.1"
+    },
+    "devices": [],
+    "seed": null,
+    "source": "synthetic"
+  },
+  "load_average": [
+    7.0546875,
+    7.2607421875,
+    5.896484375
+  ],
+  "cases": [
+    {
+      "cell_mm": 1.0,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 4740,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.412294515050032,
+      "clamp_force_max_kN": 92.44811989797545,
+      "gate_frozen_s": 7.357099066910917,
+      "part_mass_g": 9.563141020556008,
+      "mean_linear_shrinkage_percent": 0.4426545937558746,
+      "warpage_max_um": 41.62988026129114,
+      "warpage_rms_um": 18.223654165761157,
+      "residual_stress_mises_max_MPa": 7.654579870022681,
+      "wall_time_s": {
+        "mould": 2.7418136596679688e-05,
+        "fill": 0.9348726272583008,
+        "pack": 3.4113006591796875,
+        "warp": 0.1428842544555664
+      },
+      "steps": [
+        137,
+        202
+      ],
+      "remarks": [
+        "only 2 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %",
+        "only 2 cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage"
+      ]
+    },
+    {
+      "cell_mm": 0.5,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 37920,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.662331996187492,
+      "clamp_force_max_kN": 92.07033913537998,
+      "gate_frozen_s": 11.592950401656674,
+      "part_mass_g": 9.589259145196033,
+      "mean_linear_shrinkage_percent": 0.39329994827983433,
+      "warpage_max_um": 32.50945792164671,
+      "warpage_rms_um": 12.94610029326079,
+      "residual_stress_mises_max_MPa": 9.34521237792372,
+      "wall_time_s": {
+        "mould": 2.574920654296875e-05,
+        "fill": 4.456924676895142,
+        "pack": 11.6097092628479,
+        "warp": 0.38813161849975586
+      },
+      "steps": [
+        283,
+        207
+      ],
+      "remarks": [
+        "only 3 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %"
+      ]
+    },
+    {
+      "cell_mm": 0.333,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 133414,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.604128268321336,
+      "clamp_force_max_kN": 90.84727294338349,
+      "gate_frozen_s": 11.692882578809828,
+      "part_mass_g": 9.508169630301978,
+      "mean_linear_shrinkage_percent": 0.4112970941530591,
+      "warpage_max_um": 31.320500529715247,
+      "warpage_rms_um": 11.300280578453902,
+      "residual_stress_mises_max_MPa": 11.523206161721056,
+      "wall_time_s": {
+        "mould": 2.5272369384765625e-05,
+        "fill": 24.445619821548462,
+        "pack": 40.4670569896698,
+        "warp": 1.127063512802124
+      },
+      "steps": [
+        430,
+        205
+      ],
+      "remarks": []
+    },
+    {
+      "cell_mm": 0.25,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 303360,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.397181710590354,
+      "clamp_force_max_kN": 90.97413825491506,
+      "gate_frozen_s": 12.193609900081054,
+      "part_mass_g": 9.56947362904685,
+      "mean_linear_shrinkage_percent": 0.41365872710751084,
+      "warpage_max_um": 28.62339326358982,
+      "warpage_rms_um": 12.672859497735933,
+      "residual_stress_mises_max_MPa": 12.13424571441919,
+      "wall_time_s": {
+        "mould": 2.5510787963867188e-05,
+        "fill": 71.85606479644775,
+        "pack": 93.07622051239014,
+        "warp": 1.9502551555633545
+      },
+      "steps": [
+        554,
+        208
+      ],
+      "remarks": []
+    }
+  ]
+}

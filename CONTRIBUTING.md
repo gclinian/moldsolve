@@ -2,7 +2,7 @@
 
 Bug reports with a small case file (STL and YAML) are the most useful contribution, together with measured data: a part, its process, its material data and what was measured on it.
 
-- **Run the tests** with `python -m pytest`. On several cores, one process per test file saves a lot of time.
+- **Run the tests** with `python -m pytest`. On several cores, two or three processes (one per group of test files, with `OMP_NUM_THREADS` set so that they share the cores) save a lot of time. `MOLDSOLVE_TEST_DEVICE=cuda:0` runs the core tests on a GPU.
 - **Every material value needs a source** (paper or data sheet, table, page). Write `null` for what cannot be found; do not fill in typical values.
 - **Do not tune parameters to a measurement** and then call it a prediction. If something was chosen after looking at the measurement, the validation page has to say so.
 - **Do not loosen a test threshold** to make a change pass. Report the number instead.

@@ -1,19 +1,31 @@
-"""Mould cooling against exact solutions."""
+"""Mould cooling against exact solutions, with the Warp core and with the JAX reference."""
 import math
+from types import SimpleNamespace
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from moldsolve.fill3d import fill
-from moldsolve.flow3d import Spacing
-from moldsolve.mold3d import PART, Channel, build, graded, pipe_film, run_cycles, steady
-from moldsolve.pack3d import pack
+from moldsolve.reference import mold3d
+from moldsolve.core import mould as warp_mould
+from moldsolve.reference.fill3d import fill
+from moldsolve.grid import Spacing
+from moldsolve.mould import PART, Channel, build, graded, pipe_film
+from moldsolve.reference.pack3d import pack
 from moldsolve.pvt import Linear
 from moldsolve.rheology import newtonian
 
 STEEL = dict(k=20.0, rhocp=7750.0 * 460.0)
 MELT = dict(k_part=0.1625, rhocp_part=1.823e6)
+
+
+@pytest.fixture(params=["warp", "jax"])
+def solver(request, device):
+    if request.param == "jax":
+        return SimpleNamespace(steady=mold3d.steady, run_cycles=mold3d.run_cycles, most=60)
+    # The JAX solver treats whole lines of cells at once, which does not mind cells that are 1000 times longer than wide, as at the edge of the single channel's block.
+    # The one in Warp smooths cell by cell and needs more, but much cheaper, iterations there. Moulds in case files have cells of similar size (largest_cell_mm).
+    return SimpleNamespace(steady=lambda *a, **k: warp_mould.steady(*a, device=device, **k), run_cycles=lambda *a, **k: warp_mould.run_cycles(*a, device=device, **k), most=400)
 
 
 def slab(n=8, half=0.001, depth=0.03, h=5000.0, **kw):
@@ -23,41 +35,41 @@ def slab(n=8, half=0.001, depth=0.03, h=5000.0, **kw):
     return build(part, g, (0.0, 0.0, 0.0), (0, 1e-3, 0, 1e-3, -depth, half), h_air=(0, 0, 0, 0, h, 0), T_air=350.0, **STEEL, **kw)
 
 
-def channel_flow(D, depth, h, d, n, nz, width, bottom, sym):
+def channel_flow(solver, D, depth, h, d, n, nz, width, bottom, sym):
     """Heat flow (W/m) from channels at 400 K to an isothermal surface at 300 K, `depth` above them."""
     m = build(np.zeros((n, 1, nz), bool), Spacing(d, 1e-3, d, (True, sym, True, True, False, False)), (0, 0, -nz * d), (0, width, 0, 1e-3, -bottom, 0),
               [Channel(1, (0.0, -depth), D, h, 400.0)], h_air=(0, 0, 0, 0, 0, 1e9), T_air=300.0, ratio=1.15, **STEEL)
-    T, it = steady(m)
+    T, it = solver.steady(m)
     return 2 * (STEEL["k"] * (T[:, 0, -1] - 300.0) / (d / 2) * np.diff(m.edges[0])).sum(), it
 
 
-def test_single_channel():
+def test_single_channel(solver):
     """One channel in a half-space: S = 2 pi / arccosh(2z / D) is exact, also for a thick channel close to the surface. Tests the stretched grid too."""
     D, z = 0.006, 0.005
     exact = 100 * STEEL["k"] * 2 * math.pi / math.acosh(2 * z / D)
-    q, its = zip(*(channel_flow(D, z, 1e9, 0.009 / n, n, n, 0.3, 0.3, False) for n in (45, 90)))
+    q, its = zip(*(channel_flow(solver, D, z, 1e9, 0.009 / n, n, n, 0.3, 0.3, False) for n in (45, 90)))
     err = [a / exact - 1 for a in q]
     print("error with 30 and 60 cells per diameter:", *(f"{e:+.2%}" for e in err), "iterations", its)
-    assert abs(err[1]) < 0.01 and its[1] < 60
+    assert abs(err[1]) < 0.01 and its[1] < solver.most
 
 
 @pytest.mark.parametrize("h", [1e9, 2e4])
-def test_row_of_channels(h):
+def test_row_of_channels(solver, h):
     """A row, with a film: S = 2 pi / ln[(2w / pi D) sinh(2 pi z / w)]. The formula takes the channel for a line source. Its own error is
     6.8 % at D/w = 1/3 and 1.6 % at 1/6, so a thin channel is used here."""
     w, D, depth, d = 0.018, 0.0015, 0.012, 7.5e-5
     S = 2 * math.pi / math.log(2 * w / (math.pi * D) * math.sinh(2 * math.pi * depth / w))
     exact = 100.0 / (1 / (STEEL["k"] * S) + 1 / (h * math.pi * D))
-    q, it = channel_flow(D, depth, h, d, 120, 400, w / 2, 0.036, True)
+    q, it = channel_flow(solver, D, depth, h, d, 120, 400, w / 2, 0.036, True)
     print(f"h={h:g}: {q:.1f} W/m, formula {exact:.1f}, difference {q / exact - 1:+.2%}, {it} iterations")
     assert abs(q / exact - 1) < 0.01
 
 
-def test_contact_temperature():
+def test_contact_temperature(solver):
     """Two half-spaces brought together: the interface goes at once to the mean weighted with the effusivities, and stays there."""
     m = slab(n=100, half=0.002, depth=0.05, h=0.0, ratio=1.1)
     m.k, m.rhocp = STEEL["k"], STEEL["rhocp"]
-    c = run_cycles(m, T_part=520.0, h_contact=1e9, t_closed=0.5, t_open=0.01, dt0=1e-4, growth=1.05, dt_max=5e-3, max_cycles=1, tol=1e9,
+    c = solver.run_cycles(m, T_part=520.0, h_contact=1e9, t_closed=0.5, t_open=0.01, dt0=1e-4, growth=1.05, dt_max=5e-3, max_cycles=1, tol=1e9,
                    T_start=np.full(m.kind.shape, 350.0), **MELT)
     e1, e2 = math.sqrt(MELT["k_part"] * MELT["rhocp_part"]), math.sqrt(STEEL["k"] * STEEL["rhocp"])
     exact = (e1 * 520 + e2 * 350) / (e1 + e2)
@@ -66,10 +78,10 @@ def test_contact_temperature():
     assert np.allclose(got - 350, exact - 350, rtol=0.02)
 
 
-def test_periodic_slab():
+def test_periodic_slab(solver):
     """In the periodic state the heat of the part leaves through the cooled face, and the mean temperature profile is the steady one."""
     m = slab()
-    c = run_cycles(m, T_part=520.0, h_contact=1e4, t_closed=10.0, t_open=5.0, tol=0.01, **MELT)
+    c = solver.run_cycles(m, T_part=520.0, h_contact=1e4, t_closed=10.0, t_open=5.0, tol=0.01, **MELT)
     lost = MELT["rhocp_part"] * m.volume[m.kind == PART].sum() * (520.0 - c.T_part.mean())
     flux = c.heat_in / 15.0 / 1e-6
     dz = np.diff(m.edges[2])[m.core[2].start - 1]
@@ -81,10 +93,10 @@ def test_periodic_slab():
     assert len(c.drift) <= 6
 
 
-def test_acceleration_gives_the_same_state():
+def test_acceleration_gives_the_same_state(solver):
     kw = dict(T_part=520.0, h_contact=1e4, t_closed=10.0, t_open=5.0, dt_max=1.0, **MELT)
-    a = run_cycles(slab(), tol=0.005, **kw)
-    b = run_cycles(slab(), tol=0.005, accelerate=False, max_cycles=300, **kw)
+    a = solver.run_cycles(slab(), tol=0.005, **kw)
+    b = solver.run_cycles(slab(), tol=0.005, accelerate=False, max_cycles=300, **kw)
     diff = np.nanmax(np.abs(a.T_start - b.T_start))
     print(f"accelerated {len(a.drift)} cycles, plain {len(b.drift)} cycles, largest difference {diff:.3f} K")
     assert diff < 0.1 and len(a.drift) < len(b.drift) / 3

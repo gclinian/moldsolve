@@ -1,25 +1,25 @@
 """Generalised-Newtonian viscosity models, called as eta(rate, T, p). SI units; rate is the shear rate sqrt(2 D:D) in 1/s."""
 from __future__ import annotations
 
-import jax.numpy as jnp
-
 from .materials import value
+from .numeric import numpy_for
 
 
 def newtonian(mu):
-    return lambda rate, T, p=0.0: jnp.full_like(rate, mu)
+    return lambda rate, T, p=0.0: numpy_for(rate).full_like(rate, mu)
 
 
 def power_law(m, n, rate_min=1e-6):
     """eta = m * rate^(n-1)"""
-    return lambda rate, T, p=0.0: m * jnp.maximum(rate, rate_min) ** (n - 1.0)
+    return lambda rate, T, p=0.0: m * numpy_for(rate).maximum(rate, rate_min) ** (n - 1.0)
 
 
 def cross_exp(n, tau_star, B, T_b, eta_max=1e8):
     """Cross model with eta0 = B exp(T_b / T)."""
 
     def eta(rate, T, p=0.0):
-        eta0 = jnp.minimum(B * jnp.exp(T_b / T), eta_max)
+        xp = numpy_for(rate, T, p)
+        eta0 = xp.minimum(B * xp.exp(T_b / T), eta_max)
         return eta0 / (1.0 + (eta0 * rate / tau_star) ** (1.0 - n))
 
     return eta
@@ -29,9 +29,10 @@ def cross_wlf(n, tau_star, D1, D2, A1, A2, eta_max=1e8):
     """Cross-WLF at zero pressure: eta0 = D1 exp(-A1 (T - D2) / (A2 + T - D2)). Below D2 the melt is taken as solid."""
 
     def eta(rate, T, p=0.0):
-        d = jnp.maximum(T - D2, 0.0)
-        eta0 = jnp.minimum(D1 * jnp.exp(-A1 * d / (A2 + d)), eta_max)
-        eta0 = jnp.where(T > D2, eta0, eta_max)
+        xp = numpy_for(rate, T, p)
+        d = xp.maximum(T - D2, 0.0)
+        eta0 = xp.minimum(D1 * xp.exp(-A1 * d / (A2 + d)), eta_max)
+        eta0 = xp.where(T > D2, eta0, eta_max)
         return eta0 / (1.0 + (eta0 * rate / tau_star) ** (1.0 - n))
 
     return eta
@@ -41,9 +42,10 @@ def cross_7(n, tau_star, H, T0, c1, c2, s, eta_max=1e8):
     """Cross model with eta0 = H exp(-c1 (T - T0 - s p) / (c2 + T - T0)): pressure shifts the glass transition by s kelvin per pascal."""
 
     def eta(rate, T, p=0.0):
+        xp = numpy_for(rate, T, p)
         d = T - T0
-        x = -c1 * (d - s * jnp.maximum(p, 0.0)) / jnp.maximum(c2 + d, 1.0)
-        eta0 = jnp.minimum(H * jnp.exp(jnp.minimum(x, 50.0)), eta_max)
+        x = -c1 * (d - s * xp.maximum(p, 0.0)) / xp.maximum(c2 + d, 1.0)
+        eta0 = xp.minimum(H * xp.exp(xp.minimum(x, 50.0)), eta_max)
         return eta0 / (1.0 + (eta0 * rate / tau_star) ** (1.0 - n))
 
     return eta

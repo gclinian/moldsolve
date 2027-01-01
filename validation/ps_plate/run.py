@@ -17,20 +17,15 @@ import sys
 import time
 from pathlib import Path
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from _common import ROOT, provenance, write_json  # noqa: E402
-from moldsolve.fill3d import fill  # noqa: E402
-from moldsolve.flow3d import Spacing  # noqa: E402
-from moldsolve.materials import load_yaml, value  # noqa: E402
-from moldsolve.pack3d import PackResult, pack  # noqa: E402
-from moldsolve.pvt import Tait, tait_from_yaml  # noqa: E402
-from moldsolve.rheology import cross_7  # noqa: E402
-from moldsolve.viscoelastic import glass_from_yaml  # noqa: E402
+from _plate import Polymer, cycle  # noqa: E402
+from moldsolve.grid import Spacing  # noqa: E402
+from moldsolve.results import PackResult  # noqa: E402
+from moldsolve.pvt import Tait  # noqa: E402
 
 FAN, PLATE, WIDTH, THICKNESS = 0.035, 0.080, 0.035, 0.002       # m
 FLOW, T_MELT, T_WALL, H_WALL = 7.6e-6, 473.0, 328.0, 3000.0     # m^3/s, K, K, W/m^2/K; Table 1 and p. 1896
@@ -44,6 +39,7 @@ class AsPrinted(Tait):
     compressibility, and the polymer would swell when it solidifies under pressure. Only to see what the authors calculated with."""
 
     def _branches(self, p, T):
+        import jax.numpy as jnp
         out = []
         for b1, b2, b3, b4 in ((self.b1L, self.b2L, self.b3L, self.b4L), (self.b1S, self.b2S, self.b3S, self.b4S)):
             v0, B = b1 + b2 * (T - self.T_t(p)), b3 * jnp.exp(-b4 * (T - self.b5))
@@ -84,43 +80,36 @@ def main():
     ap.add_argument("--eos-as-printed", action="store_true", help="equation of state B.8 to the letter, see AsPrinted")
     ap.add_argument("--no-warp", action="store_true", help="skip the elastic step (needs jax-fem)")
     ap.add_argument("--warp-from", metavar="TAG", help="only the elastic step, for the files nowarp_TAG.* of --no-warp")
+    ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
+    ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
-    doc = load_yaml(ROOT / "data/materials/ps_678e.yaml")
-    eos, glass = tait_from_yaml(doc), glass_from_yaml(doc)
+    m = Polymer(ROOT / "data/materials/ps_678e.yaml", beta=a.beta, T_melt=T_MELT)
     if a.eos_as_printed or "_printed" in (a.warp_from or ""):
-        eos = AsPrinted(*eos)
+        if a.solver == "warp":
+            raise SystemExit("--eos-as-printed needs --solver jax")
+        m.eos = AsPrinted(*m.eos)
+    eos, glass = m.eos, m.glass
     if a.warp_from:
         out, d = json.loads((HERE / f"nowarp_{a.warp_from}.json").read_text()), dict(np.load(HERE / f"nowarp_{a.warp_from}.npz"))
         g = Spacing(*(float(h) for h in d["spacing"]), tuple(bool(s) for s in d["sym"]))
         return finish(a.warp_from, out, d, g, eos, glass)
     g, cavity, gate, x = geometry(a.dx * 1e-3, a.nz, a.entrance * 1e-3)
     give = a.mould * MOULD
-    v = [value(doc, "cross_" + k) for k in ("n", "tau", "H", "T0", "c1", "c2", "s")]
-    per_beta = 1e-9 * (v[5] + T_MELT - v[3]) / v[4]                  # d ln(eta0)/dp = c1 s / (c2 + T - T0)
-    beta = v[6] / per_beta if a.beta is None else a.beta
-    law = lambda cap: cross_7(*v[:6], beta * per_beta, eta_max=cap)
-    k, cp_m, cp_s = (value(doc, n) for n in ("k", "cp_melt", "cp_glass"))
-    show = lambda *n: (lambda s, d: print(s, *(f"{q} {d[q]:.4g}" for q in n), flush=True))
-    t0 = time.time()
-    fr = fill(cavity, gate, FLOW / 4, g, law(1e6), T_melt=T_MELT, T_wall=T_WALL, h_wall=H_WALL, k=k, rhocp=cp_m / float(eos.v(2e7, T_MELT)), stop_fraction=0.999, progress=show("fraction", "p_gate", "krylov"))
-    t1 = time.time()
+    v = m.cross
     lit = literature("zoetelief1996_ps_pressure.csv")
-    P1, p0 = lit["P1"], float(fr.p[gate].mean())
-    times, values = np.concatenate([[T_FILLED], P1[0]]), np.concatenate([[p0], P1[1] * 1e6])
-    hold = lambda t: float(np.interp(T_FILLED + t, times, values))
+    P1 = lit["P1"]
+    hold = lambda t_fill, p_end: lambda t: float(np.interp(T_FILLED + t, np.r_[T_FILLED, P1[0]], np.r_[p_end, P1[1] * 1e6]))          # time counts from the measured end of filling
     probes = [cavity & (np.abs(x - s) == np.abs(x - s).min())[:, None, None] & (np.arange(a.nz) == a.nz - 1) for s in SENSORS.values()]
-    r = pack(cavity, gate, fr.f, fr.T, fr.p, g, law(a.eta_max), eos, hold, T_melt=T_MELT, T_wall=T_WALL, h_wall=H_WALL, k=k, cp=lambda T: jnp.where(T > eos.b5, cp_m, cp_s), glass=glass, give=give,
-             probes=probes, t_end=T_EJECT - T_FILLED, dt_max=a.dt_max, progress=show("t", "p_gate", "p_max", "solid", "krylov", "residual", "eos_mismatch", "T_max"))
-    t2, h = time.time(), r.history
-    out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), "platform": jax.devices()[0].device_kind, "status": [fr.status, r.status], "grid": list(cavity.shape), "cells": int(cavity.sum()),
-           "dx_mm": a.dx, "nz": a.nz, "dt_max": a.dt_max, "eta_max": a.eta_max, "entrance_mm": a.entrance, "beta_per_GPa": beta, "mould_factor": a.mould, "eos_as_printed": a.eos_as_printed, "give": give, "wall_s": {"fill": t1 - t0, "pack": t2 - t1},
-           "fill_time_s": float(fr.history["t"][-1]), "fill_pressure_end_MPa": p0 / 1e6, "gate_solid_after_s": float(T_FILLED + np.nanmax(r.t_freeze[gate])), "all_solid_after_s": float(T_FILLED + np.nanmax(np.where(cavity, r.t_freeze, 0))),
-           "fill_worst_residual": float(fr.history["residual"].max()), "fill_steps": len(fr.history["t"]), "worst_residual": float(h["residual"].max()), "unconverged_steps": int((h["residual"] > 1e-4).sum()), "steps": len(h["t"]), "worst_eos_mismatch": float(h["eos_mismatch"].max()),
+    r, t_fill, info = cycle(m, cavity, gate, g, flow=FLOW / 4, T_melt=T_MELT, T_wall=T_WALL, h_wall=H_WALL, hold=hold, t_eject=T_EJECT, give=give, probes=probes, dt_max=a.dt_max, eta_max=a.eta_max, solver=a.solver,
+                            device=a.device, log=lambda *s: print(*s, flush=True))
+    h = r.history
+    out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), **info, "dx_mm": a.dx, "nz": a.nz, "dt_max": a.dt_max, "eta_max": a.eta_max, "entrance_mm": a.entrance,
+           "beta_per_GPa": v[6] * v[4] / (v[5] + T_MELT - v[3]) * 1e9, "mould_factor": a.mould, "eos_as_printed": a.eos_as_printed, "give": give, "worst_eos_mismatch": float(h["eos_mismatch"].max()),
            "time_s": T_FILLED + h["t"], "pressure_MPa": {n: r.probes[:, i] / 1e6 for i, n in enumerate(SENSORS)}, "pressure_error_MPa": {}, "history": h}
     for n in (*SENSORS, "P3 authors", "P4 authors"):                                # measured, and the calculation of the authors
         d = np.interp(lit[n][0], out["time_s"], out["pressure_MPa"][n[:2]]) - lit[n][1]
         out["pressure_error_MPa"][n] = {"rms": float(np.sqrt((d**2).mean())), "max": float(np.abs(d).max()), "mean": float(d.mean()), "rms_first_5s": float(np.sqrt((d[lit[n][0] <= 5] ** 2).mean()))}
-    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}" + ("" if a.beta is None else f"_beta{a.beta:g}") + (f"_mould{a.mould:g}" if a.mould != 1 else "") + (f"_max{a.eta_max:.0e}" if a.eta_max != 1e8 else "") + (f"_w{a.entrance:g}" if a.entrance != 6 else "") + ("_printed" if a.eos_as_printed else "")
+    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}" + ("" if a.beta is None else f"_beta{a.beta:g}") + (f"_mould{a.mould:g}" if a.mould != 1 else "") + (f"_max{a.eta_max:.0e}" if a.eta_max != 1e8 else "") + (f"_w{a.entrance:g}" if a.entrance != 6 else "") + ("_printed" if a.eos_as_printed else "") + ("_jax" if a.solver == "jax" else "")
     fields = dict(cavity=cavity, x=x, spacing=g[:3], sym=g.sym, T=r.T, p=r.p, mass=r.mass, void=r.void, stress_in_mould=r.stress, slack=r.slack, p_freeze=r.p_freeze, t_freeze=r.t_freeze)
     if a.no_warp or r.status != "ok":
         save("nowarp_" + tag, out, fields)
@@ -129,7 +118,7 @@ def main():
 
 
 def finish(tag, out, d, g, eos, glass):
-    from moldsolve.elastic_backend import release
+    from moldsolve.warpage import release
     t0, cavity = time.time(), d["cavity"]
     w = release(cavity, g, PackResult(d["T"], d["p"], d["mass"], d["p_freeze"], d["t_freeze"], void=d["void"], stress=d["stress_in_mould"], slack=d["slack"] if "slack" in d else None), eos, glass, T_ROOM, give=out["give"])
     s = np.full((*cavity.shape, 3, 3), np.nan)

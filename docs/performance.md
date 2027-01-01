@@ -1,41 +1,50 @@
 # Speed
 
-Same program on CPU and GPU. **It has not been compared with commercial software.** The factors below are against this program's own CPU version, which does not use all cores fully; a CPU program tuned for 16 threads would narrow the gap to roughly 10 to 17 times for a single flow solve.
+The same kernels run on a CPU and on an NVIDIA GPU. **Neither speed nor accuracy has been compared with commercial software.**
 
-CPU: Ryzen 7 8700G (8 cores). GPU: RTX 4090. Double precision outside, single precision in the preconditioner.
+CPU: Ryzen 7 8700G, 8 cores. GPU: RTX 4090, shared with another program during the measurement. Outer iteration in double precision, preconditioner in single precision. Results in `validation/benchmark/`.
 
-## Flow solver
+## Whole cycles
 
-`validation/benchmark/run.py`: a quarter of a lens, cold skin and hot core (viscosity ratio about 10⁴), tolerance 1e-4, cold start, without compilation.
+The tray of `examples/tray/`, half of it: 60 × 20 × 12 mm with 2 mm walls, from the first melt to the warped part. Seconds, kernels already compiled.
 
-| Grid | Cells in the cavity | Solve, CPU (s) | Solve, GPU (s) | Factor | Filling step, CPU (s) | Filling step, GPU (s) | Factor |
-|---|---|---|---|---|---|---|---|
-| 48 × 24 × 12 | 7,466 | 0.13 | 0.0074 | 17 | 0.38 | 0.027 | 14 |
-| 96 × 48 × 24 | 59,700 | 1.45 | 0.039 | 37 | 3.17 | 0.084 | 38 |
-| 144 × 72 × 36 | 201,624 | 7.73 | 0.118 | 65 | 17.14 | 0.248 | 69 |
-| 192 × 96 × 48 | 477,860 | not measured | 0.319 | | not measured | 0.696 | |
+| Cell (mm) | Cells in the part | Fill, CPU / GPU | Pack and cool | Warp | **Total, CPU / GPU** |
+|---|---|---|---|---|---|
+| 1.0 | 4,740 | 0.9 / 1.1 | 3.4 / 3.7 | 0.1 / 0.2 | **4.5 / 5.0** |
+| 0.5 | 37,920 | 4.5 / 1.9 | 12 / 4.7 | 0.4 / 0.5 | **16 / 7.0** |
+| 0.333 | 133,414 | 24 / 4.1 | 40 / 7.9 | 1.1 / 1.8 | **66 / 14** |
+| 0.25 | 303,360 | 72 / 6.3 | 93 / 13 | 2.0 / 3.0 | **167 / 22** |
+| 0.2 | 595,200 | not measured / 12 | not measured / 23 | not measured / 6.5 | **not measured / 41** |
 
-Both columns are from the same version of the program. A later version is 6 to 18 % faster on the GPU in most of these cases; the CPU was not measured again.
+With the mould and its cooling channels calculated over 6 to 7 cycles first (`cooled.yaml`):
 
-## Whole runs
+| Cell (mm) | Mould, CPU / GPU | **Total, CPU / GPU** |
+|---|---|---|
+| 1.0 | 2.7 / 4.6 | **7.2 / 9.8** |
+| 0.5 | 12 / 4.1 | **29 / 12** |
+| 0.333 | 46 / 9.5 | **113 / 24** |
+| 0.25 | not measured / 17 | **not measured / 39** |
 
-Filling, packing and cooling until everything is solid, with compilation:
+With a few thousand cells the CPU is as fast. The GPU is 2.3 times faster with 38,000 cells and 7.6 times with 300,000.
 
-| Case | Cells in the cavity | CPU | GPU |
-|---|---|---|---|
-| Lens, quarter | 14,711 | 329 s | 43 s |
-| Lens, quarter | 60,220 | not measured | 61 s |
-| Lens, quarter | 203,400 | not measured | 184 s |
+Warp compiles the kernels when they are first needed and keeps them in `~/.cache/warp`. The first run of the tray with 1 mm cells takes 17 s on the CPU, the second 5 s, including the start of Python and the results page.
 
-The mould temperature of the lens tool to the periodic state (5 cycles) takes 12 s for 0.49 million cells and 47 s for 2.43 million on the GPU. The elastic step runs on the CPU only.
+## One flow solve
 
-Small cases gain little from a GPU: compilation takes a large part of the time.
+`validation/benchmark/run.py`: a quarter of a lens, cold skin and hot core (viscosities differ by a factor of 10⁴), tolerance 1e-4, from zero.
 
-## Memory on the GPU
+| Cells in the cavity | Iterations | CPU (ms) |
+|---|---|---|
+| 7,466 | 11 | 8 |
+| 59,700 | 12 | 34 |
+| 201,624 | 13 | 120 |
+| 477,860 | 15 | 445 |
 
-Seen with `nvidia-smi` for the tray example with a glass (double precision, `XLA_PYTHON_CLIENT_PREALLOCATE=false`); JAX takes memory in large pieces, so the need itself can be lower.
+## Comparisons with experiments
 
-| Grid | Cells in the cavity | Filling | Packing |
-|---|---|---|---|
-| 199 × 61 × 37 | 133,414 | 2.5 GiB | 4.5 GiB |
-| 264 × 80 × 48 | 303,360 | 4.0 GiB | 8.1 GiB |
+On the CPU: polystyrene plate 6 s, ABS strip 28 s, one condition of the shrinkage plate 15 s, polyethylene plate 4 s. With version 0.1.1 the strip took 9 minutes and the shrinkage plate 6.
+
+## Hints
+
+- Several runs at once should share the cores: set `--threads` or `OMP_NUM_THREADS`. With more threads than free cores, each one waits for the slowest.
+- Time grows a little faster than the number of cells, because finer cells also need more time steps during filling.

@@ -1,0 +1,245 @@
+{
+  "provenance": {
+    "git_commit": "233acfaa9647d9d52e6b980c01786e4ce7858986",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "packages": {
+      "jax": "0.12.2",
+      "jaxlib": "0.12.2",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "devices": [
+      "NVIDIA GeForce RTX 4090"
+    ],
+    "seed": null,
+    "source": "synthetic"
+  },
+  "load_average": [
+    10.97265625,
+    10.96826171875,
+    10.34765625
+  ],
+  "cases": [
+    {
+      "cell_mm": 1.0,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 4740,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.238106738123214,
+      "clamp_force_max_kN": 92.79778192970112,
+      "gate_frozen_s": 10.389365031140791,
+      "part_mass_g": 9.5592597508606,
+      "mean_linear_shrinkage_percent": 0.4602186577507823,
+      "warpage_max_um": 50.75013055174057,
+      "warpage_rms_um": 16.549270194445498,
+      "residual_stress_mises_max_MPa": 6.483542188849646,
+      "mould": {
+        "grid": [
+          98,
+          34,
+          48
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 7,
+        "drift_K": 0.0001620628663658863,
+        "heat_per_cycle_J": 3300.102497389721,
+        "heat_out_J": 3300.099994758539,
+        "surface_peak_C": {
+          "min": 47.23321533203125,
+          "mean": 60.52032470703125,
+          "max": 80.39678955078125
+        },
+        "surface_at_ejection_C": {
+          "min": 44.35284423828125,
+          "mean": 52.842350006103516,
+          "max": 63.231231689453125
+        },
+        "steel_at_start_C": [
+          40.083868149723514,
+          58.116888531826646
+        ]
+      },
+      "wall_time_s": {
+        "mould": 4.565582036972046,
+        "fill": 0.8018255233764648,
+        "pack": 4.247165203094482,
+        "warp": 0.1621227264404297
+      },
+      "steps": [
+        137,
+        220
+      ],
+      "remarks": [
+        "only 2 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %",
+        "only 2 cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage",
+        "1 solves in 137 filling steps and 0 in 220 packing steps did not reach the tolerance"
+      ]
+    },
+    {
+      "cell_mm": 0.5,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 37920,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.401623504566382,
+      "clamp_force_max_kN": 92.52703399412704,
+      "gate_frozen_s": 12.79296392676925,
+      "part_mass_g": 9.571530473557173,
+      "mean_linear_shrinkage_percent": 0.43962887489893887,
+      "warpage_max_um": 63.0518197813985,
+      "warpage_rms_um": 13.551236350971758,
+      "residual_stress_mises_max_MPa": 11.210887523588227,
+      "mould": {
+        "grid": [
+          168,
+          55,
+          64
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 6,
+        "drift_K": 0.0019505433066342448,
+        "heat_per_cycle_J": 3385.875733743023,
+        "heat_out_J": 3385.888096810515,
+        "surface_peak_C": {
+          "min": 47.368316650390625,
+          "mean": 62.13096237182617,
+          "max": 85.77005004882812
+        },
+        "surface_at_ejection_C": {
+          "min": 44.228912353515625,
+          "mean": 52.5502815246582,
+          "max": 61.794586181640625
+        },
+        "steel_at_start_C": [
+          40.08118750862468,
+          57.65460133713003
+        ]
+      },
+      "wall_time_s": {
+        "mould": 4.099622488021851,
+        "fill": 1.904798984527588,
+        "pack": 5.139514684677124,
+        "warp": 0.42615222930908203
+      },
+      "steps": [
+        283,
+        218
+      ],
+      "remarks": [
+        "only 3 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %"
+      ]
+    },
+    {
+      "cell_mm": 0.333,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 133414,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.23317628987267,
+      "clamp_force_max_kN": 91.5332794622082,
+      "gate_frozen_s": 12.892824767774146,
+      "part_mass_g": 9.49749745386736,
+      "mean_linear_shrinkage_percent": 0.44283732208595,
+      "warpage_max_um": 61.162693006614624,
+      "warpage_rms_um": 12.541471582675602,
+      "residual_stress_mises_max_MPa": 35.48379635729563,
+      "mould": {
+        "grid": [
+          237,
+          78,
+          79
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 6,
+        "drift_K": 0.0019398285216993827,
+        "heat_per_cycle_J": 3386.1033062250144,
+        "heat_out_J": 3386.0927582017325,
+        "surface_peak_C": {
+          "min": 47.16717529296875,
+          "mean": 62.14954376220703,
+          "max": 87.18411254882812
+        },
+        "surface_at_ejection_C": {
+          "min": 44.003173828125,
+          "mean": 52.208709716796875,
+          "max": 61.486328125
+        },
+        "steel_at_start_C": [
+          40.08343343692445,
+          57.474983698382516
+        ]
+      },
+      "wall_time_s": {
+        "mould": 9.490177154541016,
+        "fill": 4.196917772293091,
+        "pack": 8.305664777755737,
+        "warp": 1.8579175472259521
+      },
+      "steps": [
+        430,
+        218
+      ],
+      "remarks": [
+        "0.0% of the part is still melt at ejection: the warpage below assumes that it has solidified without pressure"
+      ]
+    },
+    {
+      "cell_mm": 0.25,
+      "device": "NVIDIA GeForce RTX 4090",
+      "cells": 303360,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.046117132703495,
+      "clamp_force_max_kN": 91.66764017695161,
+      "gate_frozen_s": 13.393597008582152,
+      "part_mass_g": 9.559277384525128,
+      "mean_linear_shrinkage_percent": 0.4402220870305745,
+      "warpage_max_um": 48.9777953165523,
+      "warpage_rms_um": 12.67604132101231,
+      "residual_stress_mises_max_MPa": 14.189149423976447,
+      "mould": {
+        "grid": [
+          304,
+          98,
+          92
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 6,
+        "drift_K": 0.0019190636342614198,
+        "heat_per_cycle_J": 3407.8541192423063,
+        "heat_out_J": 3407.8362244073996,
+        "surface_peak_C": {
+          "min": 47.15264892578125,
+          "mean": 62.12888717651367,
+          "max": 87.88076782226562
+        },
+        "surface_at_ejection_C": {
+          "min": 44.039093017578125,
+          "mean": 52.185184478759766,
+          "max": 61.41986083984375
+        },
+        "steel_at_start_C": [
+          40.08402515986876,
+          57.358027124663636
+        ]
+      },
+      "wall_time_s": {
+        "mould": 16.62450337409973,
+        "fill": 6.351067543029785,
+        "pack": 13.379312753677368,
+        "warp": 2.9768831729888916
+      },
+      "steps": [
+        554,
+        222
+      ],
+      "remarks": []
+    }
+  ]
+}

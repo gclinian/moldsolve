@@ -1,0 +1,160 @@
+"""What one wants to know about a moulding, derived from the fields of filling and packing: weld lines, air traps, sink marks, frozen layer. Arrays over the box."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import NamedTuple
+
+import numpy as np
+from scipy import ndimage
+
+from .grid import Spacing
+from .shape import cells_across
+
+
+@dataclass
+class PackResult:
+    """A part at ejection, on the cavity grid."""
+
+    T: np.ndarray
+    p: np.ndarray
+    mass: np.ndarray              # kg per cell
+    p_freeze: np.ndarray          # Pa, pressure when the cell solidified (nan if still molten)
+    t_freeze: np.ndarray          # s after the start of packing
+    history: dict[str, np.ndarray] = field(default_factory=dict)
+    status: str = "ok"
+    void: np.ndarray | None = None          # empty fraction at solidification (glass only)
+    stress: np.ndarray | None = None        # Pa, (*grid, 3, 3), deviatoric; the full stress is this minus p on the diagonal
+    probes: np.ndarray | None = None        # Pa, (steps, probes)
+    slack: np.ndarray | None = None         # (*grid, 3, 3), how much thinner than its place in the mould the solid has become (glass only)
+    crystallised: np.ndarray | None = None  # share of what can crystallise (only for a plastic with crystallisation kinetics)
+
+
+def _mirrored(a, g: Spacing, w: int, sign=None):
+    """Padded by w cells: mirrored at symmetry planes, zero elsewhere. sign: axis whose component changes its sign in the mirror of that axis."""
+    for ax in range(3):
+        for side in range(2):
+            n = a.shape[ax]
+            k = min(w, n)
+            cut = np.take(a, range(k - 1, -1, -1) if side == 0 else range(n - 1, n - 1 - k, -1), axis=ax)
+            if not g.sym[2 * ax + side]:
+                cut = np.zeros_like(cut)
+            elif sign == ax:
+                cut = -cut
+            if k < w:
+                cut = np.concatenate([np.zeros_like(np.take(cut, [0] * (w - k), axis=ax)), cut] if side == 0 else [cut, np.zeros_like(np.take(cut, [0] * (w - k), axis=ax))], axis=ax)
+            a = np.concatenate([cut, a] if side == 0 else [a, cut], axis=ax)
+    return a
+
+
+def weld_lines(part, velocity, g: Spacing, *, largest_angle=135.0, reach=None):
+    """Meeting angle of melt fronts in degrees: 0 where they run head-on into each other, nan where the meeting angle is above `largest_angle` (the usual limit between weld and meld
+    lines) or the melt flows side by side. velocity: of the melt when it filled the cell. The directions are averaged over `reach` cells on both sides, by default the wall thickness,
+    because within a wall the melt also flows from the middle to the surfaces."""
+    part = np.asarray(part, bool)
+    w = int(reach or max(2, round(float(np.median(cells_across(part, g)[part])))))
+    size = np.linalg.norm(np.nan_to_num(velocity), axis=-1)
+    unit = np.nan_to_num(velocity) / np.maximum(size, 1e-30)[..., None]
+    n = _mirrored(part.astype(np.float32), g, w)
+    d = [_mirrored((unit[..., a] * part).astype(np.float32), g, w, a) for a in range(3)]
+    box = tuple(slice(w, w + k) for k in part.shape)
+    angle = np.full(part.shape, np.inf)
+    spread = 2 * (w // 2) + 1
+    for ax in range(3):
+        across = [spread if a != ax else 1 for a in range(3)]
+        flat = [ndimage.uniform_filter(a, across, mode="constant") for a in (n, *d)]
+        # mean over the w cells up to here, and over the w cells from the next one on
+        lo = [ndimage.uniform_filter1d(a, w, axis=ax, origin=(w - 1) // 2 if w % 2 else w // 2 - 1, mode="constant") for a in flat]
+        hi = [np.roll(a, -w, axis=ax) for a in lo]
+        ok = (lo[0] > 0.2) & (hi[0] > 0.2) & (n > 0) & (np.roll(n, -1, axis=ax) > 0)
+        a, b = np.stack(lo[1:], -1), np.stack(hi[1:], -1)
+        la, lb = np.linalg.norm(a, axis=-1), np.linalg.norm(b, axis=-1)
+        # each side must flow in one direction, and the two towards each other
+        ok &= (la > 0.6 * lo[0]) & (lb > 0.6 * hi[0])
+        a, b = a / np.maximum(la, 1e-30)[..., None], b / np.maximum(lb, 1e-30)[..., None]
+        between = np.degrees(np.arccos(np.clip((a * b).sum(-1), -1, 1)))
+        ok &= (a[..., ax] - b[..., ax] > 0.75 * np.linalg.norm(a - b, axis=-1)) & (a[..., ax] > 0) & (b[..., ax] < 0)       # across this pair of cells, not a neighbouring one
+        meet = np.where(ok, 180.0 - between, np.inf)
+        meet[meet > ndimage.minimum_filter1d(meet, 2 * w + 1, axis=ax, mode="nearest") + 1e-3] = np.inf       # next to the line the averages take in cells of the other side
+        angle = np.minimum(angle, np.minimum(meet, np.roll(meet, 1, axis=ax))[box])
+    return np.where(part & (angle <= largest_angle), angle, np.nan)
+
+
+class Trap(NamedTuple):
+    at: tuple               # m, middle of the region
+    time: float             # s, when it closes
+    cells: int
+
+
+def air_traps(part, fill_time, g: Spacing, origin=(0.0, 0.0, 0.0), *, size=None) -> list[Trap]:
+    """Places that fill later than everything around them: the melt closes them in from all sides, and the air has to get out through a vent there. Last one first.
+    size: cells around to compare with, by default the wall thickness."""
+    part = np.asarray(part, bool)
+    w = 2 * int(size or max(1, round(float(np.median(cells_across(part, g)[part]))))) + 1
+    t = np.where(part & np.isfinite(fill_time), fill_time, -np.inf)
+    top = part & np.isfinite(t) & (t >= ndimage.maximum_filter(t, w, mode="nearest"))
+    label, n = ndimage.label(ndimage.binary_dilation(top, iterations=max(1, w // 4)) & part, np.ones((3, 3, 3)))
+    out = []
+    for i, where in enumerate(ndimage.find_objects(label)):
+        m = (label[where] == i + 1) & top[where]
+        ijk = np.argwhere(m).mean(0) + [s.start for s in where]
+        out.append(Trap(tuple(float(o + (x + 0.5) * h) for o, x, h in zip(origin, ijk, g[:3])), float(t[where][m].max()), int(m.sum())))
+    return sorted(out, key=lambda a: -a.time)
+
+
+def sealed(cavity, part, gate, t_freeze) -> float | None:
+    """When the last path through melt between the gate and the part closes; None if one is still open at the end. t_freeze: nan where a cell is still melt. What solidifies first along the way
+    decides, as a rule the thinnest place of the gate or runner, not the cells where the melt comes in."""
+    t = np.where(np.isfinite(t_freeze), t_freeze, np.inf)
+    times = np.unique(t[cavity])
+
+    def joined(at):
+        label, _ = ndimage.label(cavity & (t > at))
+        both = np.intersect1d(label[part & (label > 0)], label[gate & (label > 0)])
+        return len(both) > 0
+    times = times[np.isfinite(times)]
+    if not len(times) or joined(times[-1]):
+        return None
+    lo, hi = -1, len(times) - 1                                     # open just after times[lo], closed after times[hi]
+    while hi - lo > 1:
+        m = (lo + hi) // 2
+        lo, hi = (m, hi) if joined(times[m]) else (lo, m)
+    return float(times[hi])
+
+
+def thickness(part, g: Spacing) -> np.ndarray:
+    """m, the shortest of the straight runs through every cell along x, y and z."""
+    part = np.asarray(part, bool)
+    best = np.full(part.shape, np.inf)
+    for ax, h in enumerate(g[:3]):
+        best = np.minimum(best, _run(part, g, ax) * h)
+    return np.where(part, best, 0.0)
+
+
+def _run(part, g, ax):
+    """Number of cells in the straight run along ax through every cell, doubled at a symmetry plane."""
+    p = np.moveaxis(part, ax, -1)
+    edge = np.diff(np.pad(p, [(0, 0), (0, 0), (1, 1)]).astype(np.int8), axis=-1)
+    start, end = np.argwhere(edge == 1), np.argwhere(edge == -1)
+    n = end[:, 2] - start[:, 2]
+    n = np.where((start[:, 2] == 0) & g.sym[2 * ax], 2 * n, n)
+    n = np.where((end[:, 2] == p.shape[2]) & g.sym[2 * ax + 1], 2 * n, n)
+    key = np.cumsum(edge[..., :-1] == 1).reshape(p.shape) - 1
+    return np.moveaxis(np.where(p, n[np.clip(key, 0, None)], 0), -1, ax)
+
+
+def missing_depth(part, void, g: Spacing) -> np.ndarray:
+    """m, per cell: the volume that is missing in the line through the wall at that place, as a depth. It shows as a void inside, as a sink mark of at most this depth on the surface, or as
+    something in between; which of them depends on how stiff the skin is."""
+    part = np.asarray(part, bool)
+    runs = np.stack([np.where(part, _run(part, g, ax) * h, np.inf) for ax, h in enumerate(g[:3])])
+    thin = runs.argmin(0)
+    out = np.zeros(part.shape)
+    for ax, h in enumerate(g[:3]):
+        p = np.moveaxis(part, ax, -1)
+        v = np.moveaxis(np.where(part, np.nan_to_num(void), 0.0), ax, -1)
+        edge = np.diff(np.pad(p, [(0, 0), (0, 0), (1, 0)]).astype(np.int8), axis=-1)
+        key = np.cumsum(edge == 1).reshape(p.shape) * p
+        total = np.bincount(key.ravel(), v.ravel()) * h
+        total[0] = 0.0
+        out = np.where(part & (thin == ax), np.moveaxis(total[key], -1, ax), out)
+    return out

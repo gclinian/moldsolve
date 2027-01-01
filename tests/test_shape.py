@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import yaml
 
-from moldsolve.flow3d import Spacing
+from moldsolve.grid import Spacing
 from moldsolve.shape import across_wall, box, cells_across, read_stl, revolve, volume, voxelise, winding, write_stl
 
 
@@ -163,6 +163,70 @@ def test_run_with_cooling(case):
     print(f"mould {m['heat_per_cycle_J']:.2f} J, plastic {lost:.2f} J, surface {m['surface_peak_C']}")
     assert m["heat_per_cycle_J"] == pytest.approx(lost, rel=0.05)
     assert "NumberOfComponents" in (path.parent / "results/bar_tool.vtr").read_text()
+
+
+def test_polyethylene_from_the_case_file(case):
+    """Crystals, contact by pressure and an elastic solid, all from the files. The mould takes up the heat of crystallisation too, and the part shrinks by per cent, not by tenths."""
+    import meshio
+    from moldsolve.case import finish, load_case, run
+    from moldsolve.materials import load_yaml, thermal
+    from moldsolve.pvt import tait_from_yaml
+    path, c = case
+    material = __import__("pathlib").Path(__file__).resolve().parents[1] / "data/materials/hdpe_m80064.yaml"
+    c |= dict(material=str(material), wall_C=None, cooling=cooling(), h_wall=[[0, 1020], [100, 5384]])
+    path.write_text(yaml.safe_dump(c))
+    out = run(path, warp=False, log=lambda *a: None)
+    v = meshio.read(path.parent / "results/bar_mould.vtu")
+    T, shrunk, share = (np.concatenate(v.cell_data[n]).ravel() for n in ("temperature_at_ejection_C", "volumetric_shrinkage_percent", "crystallised_share"))
+    doc = load_yaml(material)
+    eos = tait_from_yaml(doc)
+    _, (melt, solid) = thermal(doc, eos.b5)
+    x = np.linspace(0, 1, 401)[:, None]
+    warm = lambda f, a, b: (b - a) * f(a + (b - a) * x).mean(0)            # J/kg from a to b
+    T = T + 273.15
+    lost = 24e-3 * 8e-3 * 2e-3 / float(eos.v(0.0, 296.15)) * np.mean((1 - shrunk / 100) * (warm(melt, 414.0, 493.15) + 192e3 * share + warm(solid, T, 414.0)))
+    print(f"mould {out['mould']['heat_per_cycle_J']:.1f} J, plastic {lost:.1f} J, crystallised {out['crystallised_share']}")
+    # The mould is calculated first, without knowing how well the part gets packed: between all and nothing its density differs by 14 %.
+    assert out["mould"]["heat_per_cycle_J"] == pytest.approx(lost, rel=0.08) and share.min() > 0.9
+    again = finish(path, log=lambda *a: None)
+    assert 1.0 < again["mean_linear_shrinkage_percent"] < 4.0 and any("no relaxation data" in r for r in again["remarks"])
+    path.write_text(yaml.safe_dump(c | dict(h_wall=[[10, 1000], [0, 2000]])))
+    with pytest.raises(ValueError, match="h_wall is either"):
+        load_case(path)
+
+
+def test_machine_settings_from_the_case_file(case):
+    """Two gates of which one waits for the melt, a runner from a file of its own with hot walls, a speed profile and a switch-over: the numbers fit together."""
+    from moldsolve.case import load_case, run
+    path, c = case
+    mm = 1e-3
+    write_stl(path.parent / "runner.stl", box((-4 * mm, -4 * mm, 0), (0, 4 * mm, 2 * mm)))
+    c |= dict(stl=["bar.stl", "runner.stl"], cell_mm=[1.0, 1.0, 0.5], gate=None, gates=[{"box": [[-4, -4, 0], [-3, 4, 2]]}, {"box": [[10, -4, 0], [11, 4, 2]], "opens_when_reached": True}], cut_off={"stl": "runner.stl"},
+              wall_regions=[{"stl": "runner.stl", "wall_C": 220}], fill_time_s=None, flow_cm3_s=[[0, 0.5], [0.5, 1.0]], switch_over={"filled": 0.9})
+    path.write_text(yaml.safe_dump(c))
+    out = run(path, warp=False, log=lambda *a: None)
+    h = out["history"]
+    fraction, flow = (np.array(h["fill"][n]) for n in ("fraction", "flow"))
+    assert out["status"] == "ok" and out["filled"] > 0.999 and 0.9 <= np.interp(out["switch_over_s"], h["fill"]["t"], fraction) < 0.97
+    before = np.array(h["fill"]["t"]) <= out["switch_over_s"]
+    assert flow[before].max() * 4 == pytest.approx(1e-6, rel=1e-3) and 0.5e-6 < flow[0] * 4 < 0.6e-6           # a quarter is modelled
+    assert 5 < out["gate_frozen_s"] < 20                            # the runner stays hot, the part next to it does not
+    assert out["part_mass_g"] == pytest.approx(24 * 8 * 2e-3 / 0.955, rel=0.02) and out["shot_mass_g"] > 1.1 * out["part_mass_g"]
+    area = 28e-3 * 8e-3
+    assert 0.3 * 4e7 * area < 1e3 * out["clamp_force_max_kN"] < 1.02 * 4e7 * area                                                # at most the holding pressure on the whole area
+    for change, message in ((dict(gates=None), "either gate or gates"), (dict(gates=[{"box": [[0, 0, 0], [1, 1, 1]], "opens_s": 1}]), "open from the start"), (dict(switch_over={}), "at least one of"),
+                            (dict(flow_cm3_s=[[0.5, 1], [0, 1]]), "in order")):
+        path.write_text(yaml.safe_dump(c | change))
+        with pytest.raises(ValueError, match=message):
+            load_case(path)
+
+
+def test_short_shot_is_reported(case):
+    from moldsolve.case import run
+    path, c = case
+    path.write_text(yaml.safe_dump(c | dict(pressure_limit_MPa=0.5)))
+    out = run(path, log=lambda *a: None)
+    assert out["status"] == "short shot" and out["filled"] < 0.99 and any("short shot" in r for r in out["remarks"]) and "part_mass_g" not in out
 
 
 def test_vtr_order(tmp_path):

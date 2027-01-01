@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from moldsolve.flow3d import Spacing, solve_stokes
+from moldsolve.grid import Spacing
+from moldsolve.reference.flow3d import solve_stokes
 from moldsolve.materials import load_yaml
-from moldsolve.pack3d import pack
 from moldsolve.pvt import Linear, frozen_strain, tait_from_yaml
 from moldsolve.rheology import newtonian
 
@@ -41,7 +41,7 @@ def test_gate_pressure_acts_on_its_face(nz):
 
 
 @pytest.mark.parametrize("nz,dt", [(8, 5e-5), (16, 1.25e-5)])
-def test_pressure_wave_in_a_slit(nz, dt):
+def test_pressure_wave_in_a_slit(pack, nz, dt):
     """Constant viscosity and temperature: dp/dt = H^2 / (12 mu kappa) d2p/dx2 with p = p0 at the gate and a closed far end."""
     L, mu, kappa, p0, nx = 0.04, 1000.0, 1e-9, 1e6, 4 * nz
     g = Spacing(L / nx, 1e-3, H / nz, (False, False, True, True, False, False))
@@ -60,7 +60,7 @@ def test_pressure_wave_in_a_slit(nz, dt):
     assert err < (0.01 if nz == 8 else 0.003) and np.abs(r.history["mass_error"]).max() < 1e-12
 
 
-def test_closed_plate_keeps_its_mass_while_cooling():
+def test_closed_plate_keeps_its_mass_while_cooling(pack):
     """Gate shut, melt fluid enough for one common pressure: sum rho(p, T) must stay what it was."""
     nz, p0 = 12, 6e7
     g = Spacing(1e-3, 1e-3, H / nz, (True,) * 4 + (False, False))
@@ -77,7 +77,7 @@ def test_closed_plate_keeps_its_mass_while_cooling():
     assert np.abs(r.history["mass_error"]).max() < 1e-12
 
 
-def test_solid_plug_holds_the_pressure():
+def test_solid_plug_holds_the_pressure(pack):
     """Molten gate, solid plug, molten pool, no heat flow: with a shear-thinning law in the plug it would be extruded and the pool would fill up."""
     from moldsolve.rheology import cross_exp
     nx, nz = 16, 6
@@ -110,7 +110,7 @@ def test_scattered_solid_does_not_stop_the_solver():
     print("iterations and residuals:", its)
 
 
-def test_v13_more_packing_less_shrinkage():
+def test_v13_more_packing_less_shrinkage(pack):
     """Small plate, gate at one end, held until solid. Also: with the gate shut early, less material gets in and the part shrinks more."""
     from moldsolve.rheology import cross_exp
     nx, nz = 10, 6

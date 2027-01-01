@@ -4,24 +4,26 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moldsolve"
-version = "0.1.1"
+version = "0.2.0"
 description = "Open-source, GPU-accelerated 3-D injection-moulding simulation: filling, packing, mould cooling, warpage and residual stress"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-keywords = ["injection moulding", "mold flow", "polymer processing", "CFD", "residual stress", "warpage", "JAX", "GPU"]
+keywords = ["injection moulding", "mold flow", "polymer processing", "CFD", "residual stress", "warpage", "crystallisation", "Warp", "GPU"]
 classifiers = ["Development Status :: 3 - Alpha", "Intended Audience :: Science/Research", "Programming Language :: Python :: 3", "Topic :: Scientific/Engineering :: Physics"]
-dependencies = ["jax>=0.12,<0.13", "numpy", "pyyaml", "scipy"]
+dependencies = ["numba>=0.61", "numpy", "pyyaml", "scipy", "warp-lang>=1.20,<1.21"]
 
 [project.optional-dependencies]
-gpu = ["jax[cuda12]>=0.12,<0.13"]
-# The elastic step after ejection. jax-fem does not declare what it imports, so that is listed here.
-warp = ["jax-fem==0.1.0", "pyamg>=5.3", "gmsh>=4.15,<5", "meshio>=5.3", "fenics-basix>=0.10", "pyfiglet>=1"]
+# The older solvers in moldsolve.reference, which the tests compare with. jax-fem does not declare what it imports, so that is listed here.
+reference = ["jax>=0.12,<0.13", "jax-fem==0.1.0", "pyamg>=5.3", "gmsh>=4.15,<5", "meshio>=5.3", "fenics-basix>=0.10", "pyfiglet>=1"]
 dev = ["pytest", "matplotlib"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+moldsolve = ["*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

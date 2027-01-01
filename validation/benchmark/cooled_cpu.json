@@ -1,0 +1,196 @@
+{
+  "provenance": {
+    "git_commit": "cd7f59ede9afa6308d658de6ba24c37bc76de16c",
+    "git_dirty": true,
+    "python": "3.12.3",
+    "packages": {
+      "warp-lang": "1.20.1",
+      "numba": "0.68.1",
+      "jax": "0.12.2",
+      "jaxlib": "0.12.2",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "optiland": "0.7.1",
+      "mitsuba": "3.10.0",
+      "gmsh": "4.15.2",
+      "jax-fem": "0.1.0",
+      "torch": "2.16.0+cpu",
+      "botorch": "0.19.0",
+      "pymoo": "0.6.2.1"
+    },
+    "devices": [],
+    "seed": null,
+    "source": "synthetic"
+  },
+  "load_average": [
+    7.392578125,
+    7.53271484375,
+    6.35546875
+  ],
+  "cases": [
+    {
+      "cell_mm": 1.0,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 4740,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.232221457692438,
+      "clamp_force_max_kN": 92.79722231771159,
+      "gate_frozen_s": 10.389326113048947,
+      "part_mass_g": 9.55925372165891,
+      "mean_linear_shrinkage_percent": 0.460207486540108,
+      "warpage_max_um": 50.75730625755615,
+      "warpage_rms_um": 16.55601841514308,
+      "residual_stress_mises_max_MPa": 6.483205727483305,
+      "mould": {
+        "grid": [
+          98,
+          34,
+          48
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 7,
+        "drift_K": 7.723779231127992e-05,
+        "heat_per_cycle_J": 3300.1025739583515,
+        "heat_out_J": 3300.100006934761,
+        "surface_peak_C": {
+          "min": 47.23321533203125,
+          "mean": 60.52032470703125,
+          "max": 80.39678955078125
+        },
+        "surface_at_ejection_C": {
+          "min": 44.35284423828125,
+          "mean": 52.84235382080078,
+          "max": 63.231170654296875
+        },
+        "steel_at_start_C": [
+          40.083868147583814,
+          58.11688125666723
+        ]
+      },
+      "wall_time_s": {
+        "mould": 2.677837371826172,
+        "fill": 0.6465227603912354,
+        "pack": 3.776911735534668,
+        "warp": 0.12835955619812012
+      },
+      "steps": [
+        137,
+        220
+      ],
+      "remarks": [
+        "only 2 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %",
+        "only 2 cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage"
+      ]
+    },
+    {
+      "cell_mm": 0.5,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 37920,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 8.403331383483092,
+      "clamp_force_max_kN": 92.52889312166069,
+      "gate_frozen_s": 12.792566723064244,
+      "part_mass_g": 9.571519211774133,
+      "mean_linear_shrinkage_percent": 0.4396452741507113,
+      "warpage_max_um": 63.005819211436574,
+      "warpage_rms_um": 13.547245472053891,
+      "residual_stress_mises_max_MPa": 11.210055192318773,
+      "mould": {
+        "grid": [
+          168,
+          55,
+          64
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 6,
+        "drift_K": 0.0019502687467820579,
+        "heat_per_cycle_J": 3385.8757337330953,
+        "heat_out_J": 3385.8880958735685,
+        "surface_peak_C": {
+          "min": 47.368316650390625,
+          "mean": 62.13096237182617,
+          "max": 85.77005004882812
+        },
+        "surface_at_ejection_C": {
+          "min": 44.228912353515625,
+          "mean": 52.5502815246582,
+          "max": 61.794586181640625
+        },
+        "steel_at_start_C": [
+          40.08118750890799,
+          57.65460135829903
+        ]
+      },
+      "wall_time_s": {
+        "mould": 11.88110613822937,
+        "fill": 4.538329601287842,
+        "pack": 12.638957500457764,
+        "warp": 0.3228871822357178
+      },
+      "steps": [
+        282,
+        218
+      ],
+      "remarks": [
+        "only 3 cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %"
+      ]
+    },
+    {
+      "cell_mm": 0.333,
+      "device": "AMD Ryzen 7 8700G w/ Radeon 780M Graphics, 8 threads",
+      "cells": 133414,
+      "status": "ok",
+      "pressure_at_95pct_filled_MPa": 9.233196522048157,
+      "clamp_force_max_kN": 91.5337011004593,
+      "gate_frozen_s": 12.89291070164316,
+      "part_mass_g": 9.497500117526016,
+      "mean_linear_shrinkage_percent": 0.4428267303036805,
+      "warpage_max_um": 61.27443877124666,
+      "warpage_rms_um": 12.539121485553926,
+      "residual_stress_mises_max_MPa": 13.442380807340651,
+      "mould": {
+        "grid": [
+          237,
+          78,
+          79
+        ],
+        "film_W_m2K": [
+          14505.960758278568
+        ],
+        "cycles": 6,
+        "drift_K": 0.0019398000937940196,
+        "heat_per_cycle_J": 3386.1033062930805,
+        "heat_out_J": 3386.0927593575993,
+        "surface_peak_C": {
+          "min": 47.16717529296875,
+          "mean": 62.14954376220703,
+          "max": 87.18411254882812
+        },
+        "surface_at_ejection_C": {
+          "min": 44.003173828125,
+          "mean": 52.208709716796875,
+          "max": 61.486328125
+        },
+        "steel_at_start_C": [
+          40.083433437264375,
+          57.47498368666345
+        ]
+      },
+      "wall_time_s": {
+        "mould": 46.09699583053589,
+        "fill": 23.366092205047607,
+        "pack": 42.34912395477295,
+        "warp": 1.1409265995025635
+      },
+      "steps": [
+        430,
+        218
+      ],
+      "remarks": []
+    }
+  ]
+}

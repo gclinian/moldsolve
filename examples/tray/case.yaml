@@ -2,7 +2,7 @@
 # Made-up part and process, to show the workflow. Lengths in mm, temperatures in C, pressures in MPa.
 name: tray
 stl: tray.stl
-cell_mm: 1.0                    # or [x, y, z]. Coarse, for a first look (a few minutes on 4 cores); 8 cells across the 2 mm walls need 0.25
+cell_mm: 1.0                    # or [x, y, z]. Coarse, for a first look; 8 cells across the 2 mm walls need 0.25
 symmetry_mm: {y: 0.0}           # model only y > 0
 gate: {box: [[-6, -8, 0], [-5.4, 8, 2]]}        # the melt enters here; also `centre` and `radius`
 cut_off: {box: [[-6, -8, 0], [0, 8, 2]]}        # cut away before the part warps

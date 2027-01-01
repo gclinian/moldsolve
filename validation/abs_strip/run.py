@@ -15,7 +15,6 @@ import json
 import sys
 from pathlib import Path
 
-import jax
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
@@ -23,7 +22,7 @@ sys.path.insert(0, str(HERE.parent))
 from _common import ROOT, provenance, write_json  # noqa: E402
 from _plate import Polymer, cycle, free  # noqa: E402
 from _stress1d import elastic, layer_removal  # noqa: E402
-from moldsolve.flow3d import Spacing  # noqa: E402
+from moldsolve.grid import Spacing  # noqa: E402
 
 LENGTH, WIDTH, THICKNESS = 0.300, 0.075, 0.0025                    # m
 FLOW, T_MELT, WALLS, H_WALL = 4.8e-5, 513.0, (325.0, 321.0), 3000.0  # m^3/s, K, K (low side, high side), W/m^2/K
@@ -48,6 +47,8 @@ def main():
     ap.add_argument("--dt-max", type=float, default=0.1)
     ap.add_argument("--mould", type=float, default=2.0, help="factor on the opening of the mould: 1 = as printed")
     ap.add_argument("--flow", type=float, default=FLOW)
+    ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
+    ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
     m = Polymer(ROOT / "data/materials/abs_novodur_p2x.yaml")
     nx, ny = round(LENGTH / a.dx * 1e3), round(WIDTH / 2 / a.dx * 1e3)
@@ -62,9 +63,9 @@ def main():
     shift = lambda t_fill, p_end: lambda t: float(np.interp(T_FILLED + t, np.r_[T_FILLED, P1[0]], np.r_[p_end, P1[1] * 1e6]))    # time counts from the measured end of filling
     give = a.mould * MOULD
     r, t_fill, info = cycle(m, cavity, gate, g, flow=a.flow / 2, T_melt=T_MELT, T_wall=np.where(np.arange(a.nz) < a.nz / 2, *WALLS)[None, None], h_wall=H_WALL, hold=shift,
-                            t_eject=T_EJECT, give=give, probes=probes, dt_max=a.dt_max, log=lambda *s: print(*s, flush=True))
+                            t_eject=T_EJECT, give=give, probes=probes, dt_max=a.dt_max, solver=a.solver, device=a.device, log=lambda *s: print(*s, flush=True))
     time_s = r.history["t"] + T_FILLED
-    out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), "platform": jax.devices()[0].device_kind, **info, "dx_mm": a.dx, "nz": a.nz, "dt_max": a.dt_max,
+    out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), **info, "dx_mm": a.dx, "nz": a.nz, "dt_max": a.dt_max,
            "mould_factor": a.mould, "flow_m3_s": a.flow, "time_s": time_s, "pressure_MPa": {n: r.probes[:, i] / 1e6 for i, n in enumerate(SENSORS)}, "pressure_error_MPa": {}}
     for n in (*SENSORS, "P2 authors", "P3 authors"):
         d = np.interp(lit[n][0], time_s, out["pressure_MPa"][n[:2]]) - lit[n][1]
@@ -90,7 +91,7 @@ def main():
     out["milled_curvature_per_m"] = {"z": grid[keep], "low side milled": low[keep], "high side milled": high[keep]}
     wide = near_middle
     out["shrinkage_percent"] = {"length": float(-100 * np.polyfit(n[wide, 0], u[wide, 0], 1)[0]), "width": float(-100 * np.polyfit(n[wide, 1], u[wide, 1], 1)[0])}
-    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}_mould{a.mould:g}" + (f"_flow{a.flow:g}" if a.flow != FLOW else "")
+    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}_mould{a.mould:g}" + (f"_flow{a.flow:g}" if a.flow != FLOW else "") + ("_jax" if a.solver == "jax" else "")
     np.savez_compressed(HERE / f"{tag}.npz", T=r.T, p=r.p, stress=s, t_freeze=r.t_freeze, p_freeze=r.p_freeze)
     write_json(HERE / f"results_{tag}.json", out)
     show = {k: v for k, v in out.items() if k not in ("provenance", "time_s", "pressure_MPa", "stress_MPa", "milled_curvature_per_m")}

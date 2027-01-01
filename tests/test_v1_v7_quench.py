@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from moldsolve.quench1d import Grid, Material, quench1d, synthetic_material, synthetic_process
+from moldsolve.reference.quench1d import Grid, Material, quench1d, synthetic_material, synthetic_process
 
 V5 = {0.05: (-0.411, 0.203), 0.2: (-1.675, 0.800), 1.0: (-7.43, 3.19), 5.0: (-21.21, 7.12)}
 FINE = Grid(nz=81, nt=4000)

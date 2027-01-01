@@ -1,9 +1,11 @@
 {
   "provenance": {
-    "git_commit": "ef57039f36ecf082a5830e4177c506428347c9ca",
+    "git_commit": "cd7f59ede9afa6308d658de6ba24c37bc76de16c",
     "git_dirty": true,
     "python": "3.12.3",
     "packages": {
+      "warp-lang": "1.20.1",
+      "numba": "0.68.1",
       "jax": "0.12.2",
       "jaxlib": "0.12.2",
       "numpy": "2.5.5",
@@ -23,14 +25,14 @@
     "source": "simulation"
   },
   "3-D": {
-    "min_low_MPa": -11.6778772280644,
-    "min_high_MPa": -11.101963436355815,
-    "core_MPa": 4.3869958268745695
+    "min_low_MPa": -11.469544524720986,
+    "min_high_MPa": -10.865793386633767,
+    "core_MPa": 4.751630463067439
   },
   "1-D, pressure of the 3-D run": {
-    "min_low_MPa": -11.477438276464776,
-    "min_high_MPa": -11.022487211353113,
-    "core_MPa": 4.474801505875137
+    "min_low_MPa": -11.240906479608638,
+    "min_high_MPa": -10.798290912439361,
+    "core_MPa": 4.624253234257715
   },
   "1-D, measured pressure": {
     "min_low_MPa": -10.906562533121415,
@@ -38,9 +40,9 @@
     "core_MPa": 3.5956763687857896
   },
   "1-D, pressure of the 3-D run, p-v-T transition 11.7 K higher": {
-    "min_low_MPa": -11.41921183060285,
-    "min_high_MPa": -10.899660173790432,
-    "core_MPa": 4.375131963100076
+    "min_low_MPa": -11.157304438085184,
+    "min_high_MPa": -10.677390350939751,
+    "core_MPa": 4.520636093879414
   },
-  "largest_difference_MPa": 0.6229028575917468
+  "largest_difference_MPa": 0.7394376231486959
 }
