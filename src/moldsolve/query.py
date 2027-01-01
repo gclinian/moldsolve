@@ -13,8 +13,11 @@ from .grid import Spacing
 from .report import FIELDS, NODAL, _curves
 from .schema import RESULTS
 
-HISTORY = {"pressure": ("gate_pressure_MPa", "pressure at the gate"), "clamp": ("clamp_force_kN", "force that opens the mould, whole part"), "filled": ("filled_percent", "share of the cavity that the melt has reached"), "solid": ("solid_percent", "share of the plastic in the cavity"),
+HISTORY = {"pressure": ("gate_pressure_MPa", "pressure at the gate; in packing the one that the machine holds there"), "clamp": ("clamp_force_kN", "force that opens the mould, whole part"), "filled": ("filled_percent", "share of the cavity that the melt has reached"), "solid": ("solid_percent", "share of the plastic in the cavity"),
            "flow": ("flow_cm3_s", "into the whole part"), "mass": ("mass_g", "plastic in the cavity, whole part"), "hottest": ("hottest_C", "hottest plastic in the cavity")}
+
+
+SPECK = 8           # cells: smaller regions are only counted
 
 
 def save(path, *, cavity, spacing, sym, origin, fields, part=None, warped=None) -> None:
@@ -160,16 +163,17 @@ class Result:
             hit = np.isfinite(box) & (box > above if above is not None else True) & (box < below if below is not None else True)
         label, count = ndimage.label(hit, np.ones((3, 3, 3)))
         size = np.bincount(label.ravel())[1:]
+        small = int((size < SPECK).sum()) if (size >= SPECK).any() else 0                       # single cells at an edge say little
         h, o, whole = d["spacing_mm"], d["origin_mm"], int(np.isfinite(box).sum())
         found, slices = [], ndimage.find_objects(label)
-        for i in np.argsort(-size, kind="stable")[:n]:
+        for i in np.argsort(-size, kind="stable")[:min(n, count - small)]:
             s = slices[i]
             v = np.where(label[s] == i + 1, box[s], np.nan)
             worst = np.nanargmin(v) if above is None else np.nanargmax(v)
             k = np.unravel_index(worst, v.shape)
             lo = np.array([q.start for q in s])
             found.append({"cells": int(size[i]), "volume_mm3": size[i] * h.prod(), "low_corner_mm": o + lo * h, "high_corner_mm": o + np.array([q.stop for q in s]) * h, "extreme": v[k], "extreme_at_mm": o + (lo + np.array(k) + 0.5) * h})
-        return self._about(name) | _round({"above": above, "below": below, "share_of_the_cells_with_a_value": float(hit.sum() / max(whole, 1)), "regions": count, "largest": found})
+        return self._about(name) | _round({"above": above, "below": below, "share_of_the_cells_with_a_value": float(hit.sum() / max(whole, 1)), "regions": count - small, "largest": found} | ({f"left_out_with_less_than_{SPECK}_cells": small} if small else {}))
 
     def history(self, name=None, points: int = 40) -> dict:
         """A quantity over time from the start of injection; without a name, the list of them."""
@@ -193,12 +197,12 @@ def _flat(x, at=""):
 
 
 def compare(*paths) -> dict:
-    """What differs between runs: the entries of their case files, and their results. With two runs also the change from the first to the second."""
+    """What differs between runs: the entries of their case files, their results with the change from the first run, and their remarks."""
     runs = [Result(p).summary for p in paths]
     cases = [_flat(r.get("case", {})) for r in runs]
     row = lambda rows, k: [r.get(k) for r in rows]
     inputs = {k: row(cases, k) for k in dict.fromkeys(k for c in cases for k in c) if k != "name" and any(c.get(k) != cases[0].get(k) for c in cases)}
-    numbers = [_flat({k: v for k, v in r.items() if k not in ("case", "history", "remarks", "name", "fingerprint", "device", "wall_time_s", "air_traps", "grid", "modelled_fraction", "voxel_volume_ratio")} | {"air_traps": len(r["air_traps"])}) for r in runs]
+    numbers = [_flat({k: v for k, v in r.items() if k not in ("case", "history", "remarks", "name", "fingerprint", "device", "wall_time_s", "air_traps", "grid", "modelled_fraction", "voxel_volume_ratio")} | {"air_trap_count": r.get("air_trap_count", len(r["air_traps"]))}) for r in runs]
     numbers = [{k: v for k, v in r.items() if not isinstance(v, list)} for r in numbers]
     out, same = {}, []
     for k in dict.fromkeys(k for r in numbers for k in r):
@@ -210,8 +214,11 @@ def compare(*paths) -> dict:
         unit = RESULTS.get(k.split(".")[0], ("",))[0]
         if unit:
             out[k]["unit"] = unit
-        if len(v) == 2 and all(isinstance(x, (int, float)) for x in v):
-            out[k]["change"] = _round(v[1] - v[0], 3)
+        if isinstance(v[0], (int, float)):                          # one number with two runs, else one per run after the first
+            each = lambda f: (lambda d: d[0] if len(d) == 1 else d)([_round(f(x), 3) if isinstance(x, (int, float)) else None for x in v[1:]])
+            out[k]["change"] = each(lambda x: x - v[0])
             if v[0] and unit != "C":
-                out[k]["change_percent"] = _round(100 * (v[1] / v[0] - 1), 3)
-    return {"runs": [str(p) for p in paths], "different_input": inputs, "results": out, "same": same} | ({} if inputs else {"note": "the case files are the same"})
+                out[k]["change_percent"] = each(lambda x: 100 * (x / v[0] - 1))
+    said = [r.get("remarks", []) for r in runs]
+    shared = [x for x in said[0] if all(x in y for y in said)]
+    return {"runs": [str(p) for p in paths], "different_input": inputs, "results": out, "same": same, "remarks_on_all": shared, "remarks_on_each": [[x for x in y if x not in shared] for y in said]} | ({} if inputs else {"note": "the case files are the same"})

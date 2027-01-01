@@ -61,6 +61,12 @@ class Elastic(NamedTuple):
     rigid: bool = True
 
 
+def sets_at(eos, solid, p=0.0) -> float:
+    """K: below this temperature the packing stage takes the plastic as solid: where stress lasts, or the transition in the p-v-T data if that is higher. Crystallisation with its own kinetics is not in it."""
+    T = float(eos.T_solid(p))
+    return T if solid is None or getattr(solid, "rigid", False) else max(T, float(solid.T_set(p)))
+
+
 def solid_from_yaml(doc: dict):
     """The relaxation data of the material file if it has any, else an elastic solid from Young's modulus and Poisson's ratio (E_glass, nu_glass, or E and nu) or the shear modulus G_solid, else None.
     With fibres always elastic, with the shear modulus that the whole has when they point everywhere."""

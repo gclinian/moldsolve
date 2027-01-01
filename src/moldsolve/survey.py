@@ -8,23 +8,100 @@ import numpy as np
 import yaml
 from scipy import ndimage
 
-from . import case, shape
+from . import case, findings, results, shape
 from .cad import SUFFIXES
 from .materials import load_yaml, overview, thermal
 from .pvt import tait_from_yaml
+from .viscoelastic import sets_at, solid_from_yaml
 
 AXES = "xyz"
-TRAY = np.array([[4740, 37920, 133414, 303360, 595200], [4.5, 16, 66, 167, np.nan], [5.0, 7.0, 14, 22, 41]])     # cells, s on 8 cores of a Ryzen 7 8700G, s on an RTX 4090: docs/performance.md
+TRAY = np.array([4740, 37920, 133414, 303360, 595200])              # cells; and s for filling and warpage, s for packing on 8 cores of a Ryzen 7 8700G and on an RTX 4090: docs/performance.md
+TIMES = {"cpu_8_cores": ([1.0, 4.9, 25, 74], [3.4, 12, 40, 93]), "rtx_4090": ([1.3, 2.4, 5.9, 9.3, 18.5], [3.7, 4.7, 7.9, 13, 23])}
+STEPS = 202         # of packing and cooling in those runs
 
 
-def seconds(cells: int) -> dict:
-    """Computing time of the whole cycle, from the runs of the tray example."""
-    out = {}
-    for name, t in zip(("cpu_8_cores", "rtx_4090"), TRAY[1:]):
-        n, t = np.log(TRAY[0][np.isfinite(t)]), np.log(t[np.isfinite(t)])
-        x = np.log(max(cells, 1))
-        y = np.interp(x, n, t) + max(0.0, x - n[-1]) * (t[-1] - t[-2]) / (n[-1] - n[-2])
-        out[name] = float(f"{np.exp(y):.2g}")
+def seconds(cells: int, steps: float = STEPS) -> dict:
+    """Computing time of the whole cycle, from the runs of the tray example. steps: of packing and cooling."""
+    def at(t):
+        n, t, x = np.log(TRAY[:len(t)]), np.log(t), np.log(max(cells, 1))
+        return np.exp(np.interp(x, n, t) + max(0.0, x - n[-1]) * (t[-1] - t[-2]) / (n[-1] - n[-2]))
+    return {name: float(f"{at(rest) + at(pack) * steps / STEPS:.2g}") for name, (rest, pack) in TIMES.items()}
+
+
+def packing_steps(solid: float, end: float, dt_max: float = 0.1) -> float:
+    """Number of time steps until `end`, if everything is solid after `solid` (s after filling): they grow to dt_max, and to three times that in solid plastic."""
+    solid = min(max(solid, 0.0), end)
+    return 35 + solid / dt_max + (end - solid) / (3 * dt_max)
+
+
+def _solid_after(s, a, k, h, T_melt, T_wall, T_solid) -> float | None:
+    """s until the middle of a plate of thickness s (m) has cooled to T_solid, with the resistance 1/h between plastic and mould. None: never."""
+    if T_wall >= T_solid or T_melt <= T_solid:
+        return None if T_wall >= T_solid else 0.0
+    slow = 1 + 2 * k / (h * s)                                      # the temperature goes on falling as if the walls were this much further apart
+    return float(f"{(s * slow) ** 2 / (np.pi**2 * a) * np.log(4 / np.pi * (T_melt - T_wall) / (T_solid - T_wall)):.3g}")
+
+
+def _exact(t, wall, axis, part, g, origin, each=12):
+    """The thicknesses that the grid found in whole cells, measured on the surface: along a line across the wall through some cells of every thickness."""
+    wall, rng = wall.copy(), np.random.default_rng(0)
+    for ax in range(3):
+        u, v = (i for i in range(3) if i != ax)
+        lo, hi = t[:, :, [u, v]].min(1), t[:, :, [u, v]].max(1)
+        here = (axis == ax) & np.isfinite(wall)
+        n = np.where(here, np.round(wall / g[ax]), 0).astype(int)
+        for k in np.unique(n[here]):
+            ijk = np.argwhere(here & (n == k))
+            found = []
+            for c in ijk[rng.permutation(len(ijk))[:each]]:
+                p = origin + (c + 0.5 + [1e-3, 2e-3, 0]) * np.array(g[:3])                   # not through the edges of triangles
+                near = t[((lo <= p[[u, v]]) & (hi >= p[[u, v]])).all(1)]
+                if x := _chord(near[:, :, [u, v, ax]], p[[u, v, ax]]):
+                    found.append(x)
+            if found and np.ptp(found) < g[ax] and abs(np.median(found) - k * g[ax]) < 1.5 * g[ax]:
+                wall[here & (n == k)] = np.median(found)
+    return wall
+
+
+def _chord(t, p) -> float | None:
+    """Length inside the surface of the line along the third axis through p."""
+    a, b, c = t[:, 0] - p, t[:, 1] - p, t[:, 2] - p
+    cross = lambda q, r: q[:, 0] * r[:, 1] - q[:, 1] * r[:, 0]
+    w = np.stack([cross(b, c), cross(c, a), cross(a, b)], 1)
+    hit = (w > 0).all(1) | (w < 0).all(1)
+    w, z = w[hit], np.stack([a[hit, 2], b[hit, 2], c[hit, 2]], 1)
+    area = w.sum(1)
+    z = (w * z).sum(1) / area
+    order = np.argsort(z)
+    z, inside = z[order], np.cumsum(np.where(area[order] < 0, 1, -1))                 # a face that looks down: the line enters
+    i = np.searchsorted(z, 0.0)
+    if not 0 < i < len(z) or inside[i - 1] < 1 or inside[-1] != 0:
+        return None
+    first = i - 1
+    while first > 0 and inside[first - 1] > 0:
+        first -= 1
+    last = i
+    while inside[last] > 0:
+        last += 1
+    return float(z[last] - z[first])
+
+
+def _shells(t, most=30) -> list[dict]:
+    """The closed surfaces of which an STL file is made, largest first: often one for every rib and boss."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    step = 1e-6 * np.ptp(t, (0, 1)).max()
+    _, i = np.unique(np.round(t.reshape(-1, 3) / step).astype(np.int64), axis=0, return_inverse=True)
+    i = i.reshape(-1, 3)
+    n = int(i.max()) + 1
+    count, label = connected_components(coo_matrix((np.ones(2 * len(i)), (np.concatenate([i[:, 0], i[:, 1]]), np.concatenate([i[:, 1], i[:, 2]]))), (n, n)), directed=False)
+    if count < 2:
+        return []
+    of, out = label[i[:, 0]], []
+    low, high, vol = np.full((count, 3), np.inf), np.full((count, 3), -np.inf), np.bincount(of, np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6, count)
+    np.minimum.at(low, of, t.min(1)), np.maximum.at(high, of, t.max(1))
+    for j in np.argsort(-np.abs(vol))[:most]:
+        out.append({"low_corner_mm": findings.mm(low[j]), "high_corner_mm": findings.mm(high[j]), "volume_cm3": float(f"{1e6 * vol[j]:.4g}")})
     return out
 
 
@@ -44,21 +121,6 @@ def _open_edges(t) -> int:
     return int((np.bincount(sign.ravel(), np.where(a < b, 1, -1) * (a != b), len(key)) != 0).sum())
 
 
-def _walls(part, g):
-    """Thickness in m of the wall at every cell, and the axis to which it is normal (3: inclined, -1: no wall). nan where walls meet."""
-    normal, length, meet = shape._walls(part, g)
-    t = np.full(part.shape, np.nan)
-    axis = np.full(part.shape, -1)
-    wall = normal.any(0)
-    along = np.abs(normal).argmax(0)
-    size = np.take_along_axis(np.abs(normal), along[None], 0)[0]
-    t[wall] = (np.take_along_axis(length, along[None], 0)[0][wall]) * size[wall]
-    rod = part & ~wall & ~meet
-    t[rod] = length.min(0)[rod]
-    axis[wall] = np.where(size < 0.995, 3, along)[wall]
-    return t, axis
-
-
 def inspect(stl, unit_mm: float = 1.0) -> dict:
     """Size, volume, walls, planes of symmetry, outer faces and useful cell sizes of a part. Lengths in mm."""
     t = _triangles(stl, unit_mm)
@@ -75,7 +137,8 @@ def inspect(stl, unit_mm: float = 1.0) -> dict:
     while True:                                                     # finer until the thin walls have six cells
         v = shape.voxelise(t, cell)
         g, part = v.g, v.part
-        wall, axis = _walls(part, g)
+        wall, axis = shape.walls(part, g)
+        wall = _exact(t, wall, axis, part, g, v.origin)
         seen = wall[np.isfinite(wall)]
         thin = float(f"{1e3 * np.percentile(seen, 5):.2g}") / 1e3 if len(seen) else float(shape.cells_across(part, g)[part].min() * min(g[:3]))
         if thin / max(g[:3]) >= 6 or part.size * 8 > 3e7:
@@ -86,7 +149,8 @@ def inspect(stl, unit_mm: float = 1.0) -> dict:
     label, pieces = ndimage.label(part)
     if pieces > 1:
         notes.append(f"{pieces} separate pieces: melt reaches only the piece with the gate")
-    whole = float(part.sum() * g.vol)
+    whole = float(part.sum() * g.vol) / (1.0 if gaps or np.isnan(v.fit) else v.fit)          # one closed shell: the volume of the surface itself
+    thick, shells = findings.thick_places(part, g, v.origin), _shells(t)
     if np.isnan(v.fit):
         notes.append("shells overlap; that is allowed, and the volume is that of their union")
     share = {n: float((axis == i).sum() / max((axis >= 0).sum(), 1)) for i, n in enumerate((*AXES, "inclined"))}
@@ -122,9 +186,10 @@ def inspect(stl, unit_mm: float = 1.0) -> dict:
             wide = min(thin / 2, float(np.delete(size, flat).min()) / 20)
             grids.append({"use": f"{use}, flat cells", "cell_mm": [float(f"{1e3 * (h if i == flat else wide):.3g}") for i in range(3)], "cells_across_thin_walls": across, "cells": int(whole / (h * wide**2)),
                           "about_s": seconds(whole / (h * wide**2))})
-    return {"stl": str(stl) if isinstance(stl, (str, Path)) else [str(x) for x in stl], "unit_mm": unit_mm, "triangles": len(t), "low_corner_mm": mm(lo), "high_corner_mm": mm(hi), "size_mm": mm(size), "volume_cm3": float(f"{1e6 * whole:.4g}"),
+    notes += ["the cells of `grids` are for the whole part; each plane of symmetry halves them, if gate and cooling are symmetric too"] if planes else []
+    return {"notes": notes, "stl": str(stl) if isinstance(stl, (str, Path)) else [str(x) for x in stl], "unit_mm": unit_mm, "triangles": len(t), "low_corner_mm": mm(lo), "high_corner_mm": mm(hi), "size_mm": mm(size), "volume_cm3": float(f"{1e6 * whole:.4g}"),
             "pieces": pieces, "wall_thickness_mm": {n: float(f"{1e3 * np.percentile(seen, q):.2g}") for n, q in (("thinnest_1pct", 1), ("thin_5pct", 5), ("median", 50), ("thick_95pct", 95))} if len(seen) else None,
-            "walls_normal_to": {k: round(x, 3) for k, x in share.items()}, "symmetric_about_mm": planes, "outer_faces": sides, "grids": grids, "notes": notes + (["the cells of `grids` are for the whole part; each plane of symmetry halves them, if gate and cooling are symmetric too"] if planes else [])}
+            "thickest_places": thick, "walls_normal_to": {k: round(x, 3) for k, x in share.items()}, "symmetric_about_mm": planes, "outer_faces": sides} | ({"shells": shells} if shells else {}) | {"grids": grids}
 
 
 class _Hint(NamedTuple):
@@ -163,7 +228,8 @@ def draft(stl, unit_mm: float = 1.0, entries: dict | None = None, where=None) ->
               ("material", None, "`moldsolve materials` lists those that come with the program; or your own file"),
               ("melt_C", None, ""), ("wall_C", None, "temperature of the mould surface; or `cooling` with channels"),
               ("h_wall", None, "W/m2K between plastic and mould. In published experiments: 3000 (PS, ABS), [[0, 1020], [100, 5384]] over the pressure in MPa (HDPE)"),
-              ("fill_time_s", None, "or flow_cm3_s"), ("pack_MPa", None, "[[seconds after switch-over, MPa], ...], starting at 0"), ("eject_s", None, "seconds after the start of injection"), ("room_C", 23, "")]
+              ("fill_time_s", None, "or flow_cm3_s"), ("pack_MPa", None, "[[seconds after switch-over, MPa], ...], starting at 0"), ("eject_s", None, "seconds after the start of injection. Not known? Set it long; last_to_solidify in the results then says how long cooling takes"),
+              ("mould_compliance_um_per_MPa", _Hint(0), "how far the mould gives way under pressure; rigid if not given"), ("room_C", 23, "")]
     out = [f"# Draft for {files[0]}, written by `moldsolve new`. Fill in every null from the user, a data sheet or a publication; do not guess. Then: moldsolve check THIS_FILE",
            "# Lengths in mm, temperatures in C, pressures in MPa. All entries: moldsolve schema"]
     for key, value, note in lines:
@@ -198,19 +264,31 @@ def check(path, change: dict | None = None) -> dict:
         remarks.append("the material file has no relaxation data: the solid is elastic, and its residual stress will be too high")
     across = shape.cells_across(v.part, g)
     volume = share * float(v.part.sum() * g.vol)
-    wall, _ = _walls(v.part, g)
+    wall, _ = shape.walls(v.part, g)
     wall = wall[np.isfinite(wall)]
     k, cp = thermal(doc, eos.b5)
     k, cp = (f if callable(f) else f[1] for f in (k, cp))
     T_wall = c["wall_C"] if c["wall_C"] is not None else float(np.mean([x["coolant_C"] for x in c["cooling"]["channels"]]))
-    T = np.linspace(T_wall, c["melt_C"], 101) + 273.15
+    T, T_set = np.linspace(T_wall, c["melt_C"], 101) + 273.15, sets_at(eos, solid_from_yaml(doc)) - 273.15
     a = float(np.mean(k(T))) / float(np.mean(cp(T))) * float(eos.v(1e7, eos.b5))
-    solid = lambda s: s**2 / (np.pi**2 * a) * np.log(4 / np.pi * (c["melt_C"] - T_wall) / (eos.b5 - 273.15 - T_wall))
-    times = {n: float(f"{solid(np.percentile(wall, q)):.3g}") for n, q in (("median_wall", 50), ("thick_wall_95pct", 95))} if len(wall) else None
-    if times and times["thick_wall_95pct"] > c["eject_s"]:
-        remarks.append(f"thick places need about {times['thick_wall_95pct']:g} s until their middle is solid, and the part is ejected after {c['eject_s']:g} s")
-    flow = c["flow_cm3_s"] if c["flow_cm3_s"] is not None else float(f"{1e6 * volume / c['fill_time_s']:.4g}")
+    h = float(np.median(np.array(c["h_wall"], float)[:, 1])) if np.ndim(c["h_wall"]) else c["h_wall"]
+    solid = lambda s: _solid_after(s, a, float(np.mean(k(T))), h, c["melt_C"], T_wall, T_set)
+    slow = [x | {"solid_after_about_s": solid(1e-3 * x["cools_like_a_wall_of_mm"])} for x in findings.thick_places(part, g, v.origin)]
+    last, end, flow = slow[0]["solid_after_about_s"], c["eject_s"], c["flow_cm3_s"] if c["flow_cm3_s"] is not None else float(f"{1e6 * volume / c['fill_time_s']:.4g}")
+    filling = 1e6 * volume / float(np.mean(np.array(flow, float)[:, 1]) if np.ndim(flow) else flow)
+    if last is None:
+        remarks.append(f"the mould ({T_wall:.3g} C) is hotter than the temperature at which the plastic sets ({T_set:.3g} C): it will not become solid")
+    elif last > 0.9 * end:
+        remarks.append(f"the place at {case._place(slow[0]['at_mm'])} cools like a wall of {slow[0]['cools_like_a_wall_of_mm']:g} mm: about {last:g} s until it is solid, and the part is ejected after {end:g} s")
+    times = {"median_wall": solid(float(np.median(wall)))} if len(wall) else None
+    land = gate & ~part if (gate & ~part).any() else None
+    neck = None if land is None else results.sealed(v.part, part, land, shape.slow_to_cool(v.part, g, land))           # the thinnest place on the way from the gate to the part
+    freeze, held = None if neck is None else solid(neck), max([t for t, p in c["pack_MPa"] if p >= 0.5 * max(q for _, q in c["pack_MPa"])], default=0.0)
+    if freeze and filling + held < 0.9 * freeze:
+        remarks.append(f"the gate needs at least {freeze:g} s until it is solid, up to twice as long while melt flows through it, and the packing pressure ends after {filling + held:.3g} s: plastic will flow back out. Intended?")
+    remarks += case.assumed(c)
     cells = int(v.part.sum())
     return {"case": str(path), "name": c["name"], "ready": True, "grid": list(v.part.shape), "cell_mm": [float(f"{1e3 * h:.4g}") for h in g[:3]], "cells": cells, "modelled_fraction": 1 / share, "volume_cm3": float(f"{1e6 * volume:.4g}"),
             "cells_across": {"thinnest_5pct_of_the_part": int(np.percentile(across[v.part], 5)), "gate": int(across[gate].min())}, "gate_cells": int(gate.sum()), "cut_off_share": float(f"{1 - part.sum() / cells:.3g}"),
-            "flow_cm3_s": flow, "middle_solid_after_s": times, "material": about["material"], "about_s": seconds(cells), "results": str(c["output"] / c["name"]) + ".json", "remarks": remarks}
+            "flow_cm3_s": flow, "walls_solid_after_about_s": times, "gate_solid_after_at_least_s": freeze, "slowest_places": slow, "material": about["material"],
+            "about_s": seconds(cells, packing_steps(end if last is None else last, max(end - filling, 0.0), c["numerics"]["dt_max"])), "results": str(c["output"] / c["name"]) + ".json", "remarks": remarks}

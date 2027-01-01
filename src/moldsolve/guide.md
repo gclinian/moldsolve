@@ -20,14 +20,23 @@ moldsolve compare results/part.json results/part_melt230.json --json
 moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --json        # many variants, and which entry changes what
 ```
 
-1. **inspect.** Is the size right? A STEP file says its unit (reading it needs `pip install "gmsh>=4.15,<5"`). STL files have none: if the part is 2.4 "mm" long it was probably drawn in inches (`--unit 25.4`). Look at `outer_faces`: the gate usually ends on one of the smallest.
+1. **inspect.** Is the size right? A STEP file says its unit (reading it needs `pip install "gmsh>=4.15,<5"`). STL files have none: if the part is 2.4 "mm" long it was probably drawn in inches (`--unit 25.4`). Look at `outer_faces`: the gate usually ends on one of the smallest. `thickest_places` decide how long the part must cool, not its walls.
 2. **new**, then fill in every `null`. The comments in the draft say what the STL file suggests for gate, cut-off and symmetry.
-3. **check** until it reports no problem. Read `remarks`, `cells_across` and `about_s`.
-4. **run** with few cells first (2 to 4 across the wall, seconds to a minute). See whether the filling, the pressure and the gate make sense. Then run the same case with 8 cells across the wall: `--cell 0.25`.
+3. **check** until it reports no problem. Read `remarks`, `cells_across`, `slowest_places` and `about_s`.
+4. **run** with few cells first (2 to 4 across the wall, seconds to a minute). See whether the filling, the pressure and the gate make sense. Then run the same case with 8 cells across the wall: `--cell` with the value that `inspect` gives for it in `grids`, 0.25 for walls of 2 mm.
 5. Trust a number only if it hardly changes from the coarse to the fine grid: `compare` shows it.
 6. **query** instead of reading the big files. If you can look at images, `picture` shows at a glance where something is. The `.html` page is for people: give them its path.
 
 A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`. `study` does that by itself, does not repeat runs that are there already, and with `--best warpage_max_um --require 'injection_pressure_max_MPa<=80'` names the best one; do it with few cells, then run the best settings with more.
+
+### If nobody knows the packing time or the cooling time
+
+Calculate them. Run once with few cells, a packing time that is certainly too long (three times `gate_solid_after_at_least_s` of `check`) and an `eject_s` well after the slowest place of `slowest_places`. Then:
+
+- `gate_frozen_s` is how long the packing must last. It depends on the packing itself, because melt that flows keeps the gate open: do not read it from a run whose packing ended earlier.
+- `last_to_solidify` says how long the part must cool, and which place decides it. A thick boss can need four times as long as the walls; then the part, not the process, should change.
+
+Set both and run again. A part that is ejected while a place is still melt can *look* better (a smaller `missing_depth_max_um` or cycle time): see `remarks` and `solid_at_ejection` first.
 
 ## What you must not make up
 
@@ -68,13 +77,13 @@ eject_s: 25                                 # from the start of injection
 |---|---|
 | Does it fill? | `status`, `filled`. A short shot stops there: no packing, no warpage |
 | Pressure and clamp force of the machine | `injection_pressure_max_MPa` (at the gate, without nozzle and runner), `clamp_force_max_kN` |
-| Is packing effective? | `gate_frozen_s` must be earlier than the end of the packing pressure; otherwise melt flows back. Field `pressure_at_solidification_MPa` |
-| Cooling time | `solid_at_ejection` should be 1; field `solid_after_s`, `--above` a time, shows the slow places |
-| Sink marks and voids | field `missing_depth_um --top 5` |
-| Weld lines | field `weld_line_meeting_angle_deg --below 135`; air: `air_traps` |
+| Is packing effective? | `gate_frozen_s` must be earlier than the end of the packing pressure; otherwise melt flows back, and `remarks` says how much. Field `pressure_at_solidification_MPa` |
+| Cooling time | `last_to_solidify`; `solid_at_ejection` should be 1. Field `solid_after_s` |
+| Sink marks and voids | `deepest_sinks`, field `missing_depth_um` |
+| Weld lines, trapped air | `weld_lines`, `air_traps` |
 | Fibres | `fibres`, fields `fibre_alignment` and `fibres_along_x`, `_y`, `_z`: the part shrinks less along them |
 | How large to make the mould | `mean_linear_shrinkage_percent` |
-| Warpage | `warpage_max_um`, field `warpage_um --top 5`, `warpage_z_um --line` along an edge |
+| Warpage | `warpage_max_um`; `walls` says which wall is bent which way; `warpage_z_um --line` along an edge |
 
 **`remarks` are part of the result.** Pass them on.
 
@@ -92,7 +101,8 @@ With fibres, shrinkage and warpage were not compared with any measurement. Not m
 | no cell of the part has its centre there | the region misses the part, lies behind the plane of symmetry, or is thinner than a cell |
 | the part falls into separate pieces | the grid is too coarse for a thin place: smaller `cell_mm` |
 | short shot | higher `melt_C`, shorter `fill_time_s`, higher `pressure_limit_MPa`, a thicker gate |
-| still melt at ejection | later `eject_s`, or a thinner wall |
+| still melt at ejection | later `eject_s`, or less plastic at the place that `last_to_solidify` names |
+| the mould is taken as rigid | give `mould_compliance_um_per_MPa` if it is known; else tell the user that shrinkage may come out too large |
 | a calculation failed | try a smaller `numerics.dt_max`, or other cells; then report it as a bug with the case file |
 
 The first run compiles for about 15 s. From Python: `from moldsolve.case import run; summary = run("part.yaml", change={"melt_C": 230})`, and `moldsolve.query.Result("results/part.json")`.

@@ -15,14 +15,14 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from . import composite, crystal, fibre, query, report, results, shape, vtk
+from . import composite, crystal, fibre, findings, query, report, results, shape, vtk
 from .grid import Spacing
 from .materials import find, load_yaml, overview, table_value, thermal
 from .mould import Channel, build, pipe_film
 from .pvt import tait_from_yaml
 from .results import PackResult
 from .schema import CASE, CHANNEL, GATE, REGION, CaseError, completed, problems
-from .viscoelastic import solid_from_yaml
+from .viscoelastic import sets_at, solid_from_yaml
 
 
 def changed(doc: dict, change: dict) -> dict:
@@ -193,6 +193,27 @@ def _region(v: shape.Voxels, r: dict, unit=1e-3):
     return m
 
 
+def assumed(c: dict) -> list[str]:
+    """Defaults that change the result and that nobody has chosen."""
+    if c["given"].get("mould_compliance_um_per_MPa") is None:
+        return ["the mould is taken as rigid. A real one gives way under pressure and presses on the part when it springs back, so more plastic stays in and the part shrinks less; `mould_compliance_um_per_MPa` takes this in, 0 says that it is meant to be rigid"]
+    return []
+
+
+def _place(x) -> str:
+    return "(" + ", ".join(f"{a:.3g}" for a in x) + ") mm"
+
+
+def _ended_early(t, mass, pressure, closed, t_fill):
+    """A remark if the packing pressure ends while melt can still flow back through the gate. t, mass, pressure at the gate: over the packing stage; closed: when the gate froze, None: never."""
+    on = np.flatnonzero(pressure >= 0.5 * pressure.max())
+    if not len(on) or on[-1] == len(t) - 1 or (closed is not None and closed <= t[on[-1]]):
+        return None
+    back = 1 - mass[-1] / mass[on[-1]]
+    return (f"the packing pressure ends {t_fill + t[on[-1]]:.3g} s after the start of injection, before the gate has frozen ({'which it has not at ejection' if closed is None else f'at {t_fill + closed:.3g} s'}): "
+            f"{f'{back:.2%} of the plastic flows back out, and ' if back > 1e-4 else ''}no more comes in to make up for the contraction. How long the gate takes to freeze depends on the flow through it, so to find the packing time it needs, run once with a packing time that is certainly too long and read gate_frozen_s")
+
+
 def mesh(c: dict):
     """Voxels of a case, its gate cells, the cells that remain after the gate is cut off, and remarks on the resolution."""
     from scipy import ndimage
@@ -319,6 +340,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     doc = load_yaml(c["material"])
     if doc.get("caution"):
         remarks.append(f"material file: {doc['caution']}")
+    remarks += assumed(c)
     for r in remarks:
         log("  note:", r)
     eos, glass, crystals, fibres = tait_from_yaml(doc), solid_from_yaml(doc), crystal.from_yaml(doc), fibre.from_yaml(doc)
@@ -352,7 +374,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     F = Filling(cavity, [_region(v, x, c["stl_unit_mm"] * 1e-3) for x in c["gates"]], g.sym, g[:3], lambda d: law.from_yaml(d, doc), T_melt=T_melt, T_wall=0.0, k=k,
                 rhocp=float((cp[0] if crystals else cp)(T_melt)) / float(eos.v(2e7, T_melt)), cp=cp, h_wall=[[1e6 * p, h] for p, h in c["h_wall"]] if np.ndim(c["h_wall"]) else c["h_wall"], crystals=crystals, fibres=fibres, device=dev)
     wall = F.T_wall = _wall_temperature(c, v, cycle, F.num)
-    show = lambda *n: (lambda s, d: log(f"  {s:5d}  " + "  ".join(f"{q} {d[q]:.4g}" for q in n)))
+    now = lambda s, t, d: f"  {s:5d}  {t:.4g} s  gate {d['p_gate'] / 1e6:.3g} MPa  "
     log(f"filling on {dev.name}")
     if np.ndim(c["flow_cm3_s"]):
         x, y = np.array(c["flow_cm3_s"], float).T
@@ -374,23 +396,23 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
 
     open_at = _valves(c, v, F)
     fr = F.run(flow, open_gates=open_at, p_limit=np.inf if c["pressure_limit_MPa"] is None else c["pressure_limit_MPa"] * 1e6, stop_fraction=0.999, switch=switch if c["switch_over"] else None, hold=hold,
-               progress=show("fraction", "p_gate", "krylov"))
+               progress=lambda s, d: log(now(s, d["t"], d) + f"filled {d['fraction']:.1%}"))
     box, hf = F.num.unpack, fr.history
     t1, t_fill = time.time(), float(hf["t"][-1])
     if fr.status not in ("ok", "short shot"):
         raise RuntimeError(f"filling ended with status {fr.status!r}")
     nan = lambda a: np.where(cavity, box(a), np.nan)
     velocity = np.where(cavity[..., None], box(fr.speed), 0.0)
-    traps = [t for t in results.air_traps(cavity, nan(fr.fill_time), g, v.origin)]
+    traps, places = findings.air_traps(results.air_traps(cavity, nan(fr.fill_time), g, v.origin), float(np.linalg.norm(np.array(cavity.shape) * g[:3])))
     clamp = share // (2 if g.sym[4] or g.sym[5] else 1)             # a plane of symmetry normal to z does not add area
     out = {"name": c["name"], "case": c["given"], "fingerprint": fingerprint(c), "device": dev.name, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
            "status": fr.status, "filled": float(hf["fraction"][-1]), "fill_time_s": t_fill, "switch_over_s": F.t_switch, "pressure_at_95pct_filled_MPa": float(np.interp(0.95, hf["fraction"], hf["p_gate"]) / 1e6),
            "injection_pressure_max_MPa": float(hf["p_gate"].max() / 1e6), "coldest_during_filling_C": float(hf["T_min"].min() - C0), "shear_rate_max_1_s": float(hf["rate_max"].max()),
-           "shear_stress_99_9pct_MPa": float(np.nanpercentile(nan(fr.peak_stress), 99.9) / 1e6), "air_traps": [{"at_mm": [1e3 * x for x in t.at], "closes_s": t.time} for t in traps[:20]]}
+           "shear_stress_99_9pct_MPa": float(np.nanpercentile(nan(fr.peak_stress), 99.9) / 1e6), "air_traps": traps, "air_trap_count": places}
     angle = results.weld_lines(cavity, velocity, g)
     cells = {"fill_time_s": nan(fr.fill_time), "front_temperature_C": nan(fr.T_front) - C0, "shear_rate_max_1_s": nan(fr.peak_rate), "shear_stress_max_MPa": nan(fr.peak_stress) / 1e6, "weld_line_meeting_angle_deg": angle,
              "wall_thickness_mm": np.where(cavity, results.thickness(cavity, g), np.nan) * 1e3}
-    out["weld_line_cells"] = int(np.isfinite(angle).sum())
+    out |= {"weld_lines": findings.weld_lines(angle, cells["front_temperature_C"], g, v.origin), "weld_line_cells": int(np.isfinite(angle).sum())}
     if fibres:
         turned = np.asarray(box(F.A.numpy()), float)
         ways = np.full(cavity.shape, np.nan)
@@ -425,20 +447,28 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     give = c["mould_compliance_um_per_MPa"] * 1e-12 / (np.percentile(shape.cells_across(cavity, g)[cavity], 5) * g.dz)
     P = Packing(F, eos, cp, glass=glass, thin=shape.across_wall(cavity, g) if glass else None, give=float(give), eta_solid=num["eta_solid"], cap_solid=num["eta_max"])
     valve = lambda t: np.logical_or.reduce([a & o for a, o in zip(F.gates, open_at(t_fill + t, 1.0))])
-    pr = P.run(lambda t: hold(late + t), gate=valve, t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], progress=show("t", "p_gate", "p_max", "solid", "krylov"))
+    pr = P.run(lambda t: hold(late + t), gate=valve, t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], 
+               progress=lambda s, d: log(now(s, t_fill + d["t"], d) + f"highest {d['p_max'] / 1e6:.3g} MPa  solid {d['solid']:.1%}"))
     t2, h = time.time(), pr.history
     if pr.status != "ok":
         raise RuntimeError(f"packing ended with status {pr.status!r}")
     soft = float((part & ~np.isfinite(pr.p_freeze)).sum() / part.sum())
+    last = findings.last_to_solidify(part, pr.t_freeze, pr.T, t_fill, g, v.origin)
     if soft:
-        remarks.append(f"{soft:.1%} of the part is still melt at ejection: the warpage below assumes that it has solidified without pressure")
+        remarks.append(f"{soft:.2%} of the part is still melt at ejection, hottest at {_place(last[0]['at_mm'])} with {last[0]['temperature_at_ejection_C']:g} C. It sets outside the mould, where nothing holds the shape; what it will lack counts as void or sink mark. "
+                       "Eject later: a run with a long eject_s says in last_to_solidify how long it takes")
+    if pr.void is not None:
+        T_set = sets_at(eos, glass)
+        pr.void = results.lacking(pr, g, float(eos.v(0.0, T_set)) if crystals is None else np.asarray(eos.v_partly(0.0, T_set, pr.crystallised)), float(give))
     failed.append(int(h["failed"].sum()))
     if max(failed):
         remarks.append(f"{failed[0]} solves in {steps} filling steps and {failed[1]} in {len(h['t'])} packing steps did not reach the tolerance")
     history["pack"] = {q: h[q] for q in ("t", "p_gate", "p_max", "mass", "solid")} | {"clamp_force_kN": clamp * h["opening_force"] / 1e3, "T_max_C": h["T_max"] - C0}
     closed = results.sealed(cavity, part, gate & ~part if (gate & ~part).any() else gate, pr.t_freeze)
+    if early := _ended_early(h["t"], h["mass"], np.array([hold(late + t) for t in h["t"]]), closed, t_fill):
+        remarks.append(early)
     out |= {"clamp_force_max_kN": float(max(history["fill"]["clamp_force_kN"].max(), history["pack"]["clamp_force_kN"].max())), "hottest_C": float(max(hf["T_max"].max(), h["T_max"].max()) - C0),
-            "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft,
+            "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft, "last_to_solidify": last,
             "part_mass_g": 1e3 * share * float(pr.mass[part].sum()), "shot_mass_g": 1e3 * share * float(pr.mass[cavity].sum())}
     cells |= {"solid_after_s": t_fill + pr.t_freeze, "pressure_at_solidification_MPa": pr.p_freeze / 1e6, "temperature_at_ejection_C": np.where(cavity, pr.T, np.nan) - C0,
               "volumetric_shrinkage_percent": np.where(cavity, 100 * (1 - np.where(cavity, pr.mass, 1) * (float(eos.v(0.0, T_room)) if crystals is None else np.asarray(eos.v_partly(0.0, T_room, pr.crystallised))) / g.vol), np.nan)}
@@ -447,7 +477,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
         out["crystallised_share"] = {"min": float(pr.crystallised[part].min()), "mean": float(pr.crystallised[part].mean())}
     if pr.void is not None:
         cells["missing_depth_um"] = np.where(cavity, 1e6 * results.missing_depth(cavity, pr.void, g), np.nan)
-        out["missing_depth_max_um"] = float(np.nanmax(cells["missing_depth_um"][part]))
+        out |= {"missing_depth_max_um": float(np.nanmax(cells["missing_depth_um"][part])), "deepest_sinks": findings.deepest(part, cells["missing_depth_um"], g, v.origin)}
     if tool:
         cells["mould_surface_C"] = np.full(cavity.shape, np.nan)
         cells["mould_surface_C"][cycle.skin] = cycle.at_skin.mean(0) - C0
@@ -493,7 +523,8 @@ def _eject(c, doc, state, out, log, dev):
     size = np.linalg.norm(left, axis=1)
     dev = w.stress - np.trace(w.stress, axis1=1, axis2=2)[:, None, None] / 3 * np.eye(3)
     mises = np.sqrt(1.5 * (dev**2).sum((1, 2)))
-    out |= {"mean_linear_shrinkage_percent": -100 * float(s), "warpage_max_um": float(1e6 * size.max()), "warpage_rms_um": float(1e6 * np.sqrt((weight * size**2).sum() / weight.sum())), "residual_stress_mises_max_MPa": float(mises.max() / 1e6)}
+    out |= {"mean_linear_shrinkage_percent": -100 * float(s), "warpage_max_um": float(1e6 * size.max()), "warpage_rms_um": float(1e6 * np.sqrt((weight * size**2).sum() / weight.sum())), "residual_stress_mises_max_MPa": float(mises.max() / 1e6),
+            "walls": findings.bent_walls(part, g, state["origin"], left)}
     vtk.write_vtu(f"{c['output'] / c['name']}_part.vtu", 1e3 * (w.nodes + state["origin"]), w.cells, point_data={"displacement_mm": 1e3 * w.displacement, "warpage_mm": 1e3 * left},
                   cell_data={"stress_MPa": w.stress / 1e6, "von_mises_MPa": mises / 1e6})
     out["wall_time_s"]["warp"] = time.time() - t0
@@ -508,8 +539,10 @@ def _report(c, out, log, view):
     out["files"] = [f"{base}{e}" for e in done]
     Path(f"{base}.json").write_text(json.dumps(out, indent=1, default=lambda o: np.round(np.asarray(o, float), 9).tolist()))
     for n, x in out.items():
-        if n not in ("history", "remarks", "name", "case", "mould", "air_traps", "files"):
+        if n not in ("history", "remarks", "name", "case", "mould", "files", *findings.LISTS):
             log(f"  {n}: {x if not isinstance(x, float) else format(x, '.5g')}")
+    for line in findings.lines(out):
+        log("  " + line)
     for r in out["remarks"]:
         log("  note:", r)
     log("  written:", ", ".join(out["files"]))

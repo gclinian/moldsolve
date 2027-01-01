@@ -20,8 +20,8 @@
 | `pressure_limit_MPa` | above it the machine holds the pressure and the flow falls; the result can be a short shot |
 | `switch_over` | when filling passes to packing: at the first of `filled` (fraction), `pressure_MPa`, `time_s`. Without it, when the cavity is full |
 | `pack_MPa` | rows `[seconds after switch-over, pressure at the gate]` |
-| `eject_s` | ejection, seconds after the start of injection |
-| `mould_compliance_um_per_MPa` | how much the mould opens (0 = rigid) |
+| `eject_s` | ejection, seconds after the start of injection. Not known: set it long, `last_to_solidify` in the results then gives the cooling time |
+| `mould_compliance_um_per_MPa` | how much the mould opens under pressure (0 = rigid). Without it the mould is rigid too, and a remark says so |
 | `numerics` | `dt_max` (s), `ramp_s` (time to reach the packing pressure), `eta_max`, `eta_solid` (only for materials without any data for the solid), `elastic` (`warp`, or `jax-fem` for comparison) |
 | `output` | directory for the results |
 

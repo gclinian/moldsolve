@@ -26,6 +26,10 @@ on a staggered grid, without inertia. The melt sticks to the wall; the front is 
 
 In packing, the mass of each cell is the conserved quantity. A cell below zero pressure either holds tension (solid) or opens a void (melt).
 
+**What is still melt at ejection** sets outside the mould without pressure. Its mass then fills only part of its cell; the rest counts as void, as it does for plastic that solidifies without pressure in the mould. A sink mark or void is given as a depth: the void along the line through the wall, and where walls meet, the share that is missing near by times the largest ball that fits in there.
+
+**How long a place needs to cool** is estimated before the run from a part with an even source of heat and cold walls: the temperature in it gives the thickness of the plate whose middle is as far from the walls. With the first term of the series for that plate, the resistance at the wall, and mean properties, the times for the slowest place were 6 % below to 10 % above those of the run, for a small ABS housing and for the tray of the examples with four and six cells across its walls. For the gate the estimate is a lower limit, because melt that flows keeps it warm: there the runs gave 1.3 to 1.9 times as long. With only two cells across a wall it is the run that is off: no cell lies in the middle of the wall, and the gate of the tray froze after 7.4 s instead of 11.6 s.
+
 ## Heat
 
 Implicit in all three directions. The cold layer at the wall is at first much thinner than a cell; a parabola that matches the mean temperatures of the first two cells and the heat flow through the contact takes its place. Conductivity, heat capacity and the contact between plastic and mould may depend on temperature and pressure. Enthalpy is conserved exactly when the heat capacity varies.

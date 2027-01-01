@@ -219,17 +219,52 @@ def across_wall(part, g: Spacing) -> np.ndarray:
         known |= new
 
 
+def inscribed(part, g: Spacing) -> np.ndarray:
+    """m, from the centre of every cell to the centre of the nearest one that is not in the part."""
+    from scipy.ndimage import distance_transform_edt
+    room = [(0 if g.sym[2 * i] else 1, 0 if g.sym[2 * i + 1] else 1) for i in range(3)]
+    padded = np.pad(np.asarray(part, bool), room)
+    if padded.all():
+        return np.full(part.shape, np.inf)
+    return distance_transform_edt(padded, sampling=g[:3])[tuple(slice(a, a + n) for (a, _), n in zip(room, part.shape))]
+
+
+def slow_to_cool(part, g: Spacing, warm=None) -> np.ndarray:
+    """m: thickness of the plate whose middle would take about as long to cool as this place, from the temperature that a part with an even source of heat and cold walls has there. Half a wall away from the
+    surface of a wide wall it is the thickness of that wall; in a rib root, a corner or a boss it is what that place behaves like. warm: cells that lose no heat to walls, where melt comes in."""
+    from scipy import sparse
+    part = np.asarray(part, bool)
+    index = np.full(part.shape, -1)
+    index[part] = np.arange(part.sum())
+    n, rows, cols, off = int(part.sum()), [], [], []
+    diagonal = np.zeros(n)
+    for ax, h in enumerate(g[:3]):
+        lo, hi = (tuple(s if i == ax else slice(None) for i in range(3)) for s in (slice(None, -1), slice(1, None)))
+        both = part[lo] & part[hi]
+        a, b = index[lo][both], index[hi][both]
+        rows += [a, b]
+        cols += [b, a]
+        off.append(np.full(2 * len(a), -1 / h**2))
+        near = np.bincount(np.concatenate([a, b]), minlength=n)                            # neighbours along this axis
+        mirror = sum(g.sym[2 * ax + side] * np.bincount(index[tuple(end if i == ax else slice(None) for i in range(3))][part[tuple(end if i == ax else slice(None) for i in range(3))]], minlength=n) for side, end in enumerate((0, -1)))
+        walls = np.where(warm[part], 0, 2 - near - mirror) if warm is not None else 2 - near - mirror
+        diagonal += (near + 2.0 * walls) / h**2                                            # a wall is half a cell away
+    A = sparse.csr_matrix((np.concatenate([*off, np.maximum(diagonal, 1e-30)]), (np.concatenate([*rows, np.arange(n)]), np.concatenate([*cols, np.arange(n)]))), (n, n))
+    x, _ = sparse.linalg.cg(A, np.ones(n), rtol=1e-4, maxiter=2000, M=sparse.diags(1 / np.maximum(diagonal, 1e-30)))
+    out = np.full(part.shape, np.nan)
+    out[part] = np.sqrt(8 * np.maximum(x, 0))
+    return out
+
+
 def _walls(part, g: Spacing, window=9):
     """The direction across the wall (unit vectors of either sign, zero in rods and blocks), the lengths of the three straight runs through every cell, and the cells where walls meet.
 
     Along the axis of the shortest run, the middle of the wall is a height over the other two axes; its slope gives the inclination. On the staircase of an inclined
     wall that height moves in steps of half a cell, so the slope is averaged over `window` cells. Where walls meet, all runs may lead along one of them. The largest ball that fits
     into the part around such a run is much smaller than the run; so it is at the free edge of a wall, which then also takes its direction from the wall next to it."""
-    from scipy.ndimage import distance_transform_edt, uniform_filter
+    from scipy.ndimage import uniform_filter
     h = np.array(g[:3])
-    room = [(0 if g.sym[2 * i] else 1, 0 if g.sym[2 * i + 1] else 1) for i in range(3)]
-    padded = np.pad(part, room)
-    depth = np.full(part.shape, np.inf) if padded.all() else distance_transform_edt(padded, sampling=h)[tuple(slice(a, a + n) for (a, _), n in zip(room, part.shape))]
+    depth = inscribed(part, g)
     runs = _runs(part, g)
     length = np.stack([np.where(part, run * d, np.inf) for (run, _), d in zip(runs, h)])
     for ax in range(3):
@@ -261,6 +296,21 @@ def _walls(part, g: Spacing, window=9):
             here &= length[b] >= across * np.minimum(1.5, 0.7 / np.maximum(np.abs(n[b]), 1e-9))
         normal[:, here] = n[:, here]
     return normal, length, meet
+
+
+def walls(part, g: Spacing):
+    """Thickness in m of the wall at every cell, and the axis to which it is normal (3: inclined, -1: no wall). nan where walls meet."""
+    normal, length, meet = _walls(part, g)
+    t = np.full(part.shape, np.nan)
+    axis = np.full(part.shape, -1)
+    wall = normal.any(0)
+    along = np.abs(normal).argmax(0)
+    size = np.take_along_axis(np.abs(normal), along[None], 0)[0]
+    t[wall] = (np.take_along_axis(length, along[None], 0)[0][wall]) * size[wall]
+    rod = part & ~wall & ~meet
+    t[rod] = length.min(0)[rod]
+    axis[wall] = np.where(size < 0.995, 3, along)[wall]
+    return t, axis
 
 
 def _largest_in_run(part, a, ax):

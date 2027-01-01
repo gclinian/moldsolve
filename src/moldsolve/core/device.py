@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
+import tempfile
 from typing import Any
 
 import numpy as np
@@ -69,12 +71,31 @@ def _make_player():
     return _player or None
 
 
+def _init():
+    """wp.init(). Its compiled part writes to standard error that there is no CUDA driver; on a computer without a GPU that is no news. All else that it says is passed on."""
+    try:
+        keep = os.dup(2)
+    except OSError:                                 # no standard error
+        return wp.init()
+    with tempfile.TemporaryFile() as f:
+        os.dup2(f.fileno(), 2)
+        try:
+            wp.init()
+        finally:
+            os.dup2(keep, 2)
+            os.close(keep)
+            f.seek(0)
+            for line in f.read().decode(errors="replace").splitlines():
+                if "Could not find or load the NVIDIA CUDA driver" not in line:
+                    print(line, file=sys.stderr)
+
+
 class Device:
     """Where the kernels run. threads: on a CPU; by default what OMP_NUM_THREADS says, or one per physical core. Several runs at once must share the cores among them: with more threads
     than cores they wait for each other and take many times as long."""
 
     def __init__(self, name: str | None = None, threads: int | None = None):
-        wp.init()
+        _init()
         self.device = wp.get_device(name) if name else wp.get_preferred_device()
         self.cuda = self.device.is_cuda
         self.tape = None

@@ -887,7 +887,7 @@ class Packing:
             p_gate = math.nan
             if at is not None:
                 dev.run(pressures, len(at), [at, fl.x], [p_at])
-                p_gate = float(p_at.numpy().mean())
+                p_gate = float(p_at.numpy().mean()) if target is None else float(target)            # the machine holds it, also where the gate has frozen
             solid = float(solid) / n_cav
             dt = min(dt * growth, dt_max * (late if solid == 1.0 else 1.0))
             for k, v in zip(keys, (t, p_gate, p_max, mass * vol, mass / (m0 + total_in) - 1.0, solid, krylov, res, n_sub, miss, T_max, push * fl.h[0] * fl.h[1], failed)):

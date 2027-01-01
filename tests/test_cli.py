@@ -50,6 +50,7 @@ def test_answers_are_json_and_nothing_else(part, result):
     first = json.loads(result.read_text())
     assert said["part_mass_g"] == pytest.approx(first["part_mass_g"], rel=1e-3)
     assert all((part / f).is_file() for f in said["files"])
+    assert "CUDA driver" not in r.stderr
     r = go("run", "missing.yaml", "--json")
     assert r.returncode == 2 and json.loads(r.stdout) == {"ok": False, "error": "input", "problems": [{"at": "", "problem": "there is no file missing.yaml"}]}
     r = go("run", "missing.yaml")
@@ -159,9 +160,13 @@ def test_questions_about_a_result(result, capfd):
     top = np.array([q["at_mm"] for q in s["highest"]])
     inside = (x >= [5, 0, 0]).all(1) & (x <= [20, 4, 2]).all(1)
     assert s["highest"][0]["value"] == pytest.approx(solid[inside].max(), rel=1e-4) and np.linalg.norm(top[0] - top[1]) >= s["at_least_mm_apart"]
+    _, s = ask(capfd, "query", result, "displacement_y_um", "--at", "-3.5,-1,0.5", "--line", "-4,-1,0.5", "-1,-1,0.5", "--points", 4)            # argparse would take them for options
+    assert s["places"][0]["nearest_is_mm_away"] > 0 if "nearest_is_mm_away" in s["places"][0] else s["places"][0]["value"]
+    _, s = ask(capfd, "query", result, "solid_after_s", "--line", "-3.5,-1,0.5", "-.5,-1,0.5", "--points", 4)
+    assert s["distance_mm"] == [0, 1, 2, 3] and all(s["values"])
     limit = float(np.nanpercentile(solid, 80))
     _, s = ask(capfd, "query", result, "solid_after_s", "--above", limit)
-    assert s["share_of_the_cells_with_a_value"] == pytest.approx((solid > limit).sum() / np.isfinite(solid).sum(), rel=1e-4) and sum(r["cells"] for r in s["largest"]) == (solid > limit).sum()
+    assert s["share_of_the_cells_with_a_value"] == pytest.approx((solid > limit).sum() / np.isfinite(solid).sum(), rel=1e-4) and sum(r["cells"] for r in s["largest"]) >= (solid > limit).sum() - 7 * s.get("left_out_with_less_than_8_cells", 0)
     assert np.prod(np.array(s["largest"][0]["high_corner_mm"]) - s["largest"][0]["low_corner_mm"]) >= s["largest"][0]["volume_mm3"] - 1e-6
     _, s = ask(capfd, "query", result, "--history")
     assert "gate_pressure_MPa" in s["histories"] and all(s["histories"].values())
@@ -178,6 +183,36 @@ def test_comparison(result, capfd):
     assert s["different_input"] == {"melt_C": [220, 235]} and "cells" in s["same"]
     q = s["results"]["injection_pressure_max_MPa"]
     assert q["change"] == pytest.approx(b["injection_pressure_max_MPa"] - a["injection_pressure_max_MPa"], rel=0.01) and q["change"] < 0 and q["unit"] == "MPa" and "change_percent" not in s["results"]["hottest_C"]
+    assert any("rigid" in x for x in s["remarks_on_all"]) and s["remarks_on_each"] == [[], []]
+    _, s = ask(capfd, "compare", result, other, result)
+    assert s["results"]["injection_pressure_max_MPa"]["change"] == [q["change"], 0] and s["results"]["injection_pressure_max_MPa"]["change_percent"][1] == 0
+
+
+def test_what_the_summary_says_about_places(result, capfd):
+    """Against the fields of the run."""
+    s = json.loads(result.read_text())
+    _, top = ask(capfd, "query", result, "solid_after_s", "--top", 1, "--box", "0,0,0", "24,4,2")
+    assert s["last_to_solidify"][0]["solid_after_s"] == pytest.approx(top["highest"][0]["value"], rel=1e-3)
+    _, top = ask(capfd, "query", result, "missing_depth_um", "--top", 1, "--box", "0,0,0", "24,4,2")
+    assert s["deepest_sinks"][0]["missing_depth_um"] == pytest.approx(top["highest"][0]["value"], rel=1e-2) and s["missing_depth_max_um"] == pytest.approx(top["highest"][0]["value"], rel=1e-3)
+    (w,) = [w for w in s["walls"] if w["normal_to"] == "z"]
+    _, line = ask(capfd, "query", result, "warpage_z_um", "--line", "0,0.5,1", "24,0.5,1", "--points", 25)
+    z = np.array(line["values"])
+    assert w["bow_um"]["x"] == pytest.approx(z[12] - (z[0] + z[-1]) / 2, abs=0.35 * np.ptp(z)) and s["air_trap_count"] >= len(s["air_traps"]) >= 1
+
+
+def test_too_early_and_too_short(part, result, capfd):
+    """Ejection while the middle is melt, and packing that ends at once: check says so before, the run says so after, and the stress does not jump."""
+    hasty = ("--set", "eject_s=5", "--set", "pack_MPa=[[0,40],[0.5,40],[0.6,0]]", "--set", "mould_compliance_um_per_MPa=0")
+    _, c = ask(capfd, "check", part / "plate.yaml", *hasty)
+    assert any("until it is solid" in r and "ejected after 5 s" in r for r in c["remarks"]) and any("will flow back" in r for r in c["remarks"]) and not any("rigid" in r for r in c["remarks"])
+    first = json.loads(result.read_text())
+    assert c["slowest_places"][0]["solid_after_about_s"] == pytest.approx(first["last_to_solidify"][0]["solid_after_s"], rel=0.3)
+    assert c["gate_solid_after_at_least_s"] < 1.2 * first["gate_frozen_s"]
+    _, r = ask(capfd, "run", part / "plate.yaml", "--quiet", "--name", "hasty", *hasty)
+    assert r["solid_at_ejection"] < 1 and r["last_to_solidify"][0]["solid_after_s"] is None and r["last_to_solidify"][0]["temperature_at_ejection_C"] > 100
+    assert any("still melt at ejection, hottest at" in x for x in r["remarks"]) and any("flows back out" in x for x in r["remarks"]) and not any("rigid" in x for x in r["remarks"])
+    assert r["missing_depth_max_um"] > first["missing_depth_max_um"] and r["residual_stress_mises_max_MPa"] < 2 * first["residual_stress_mises_max_MPa"]
 
 
 def test_everything_is_explained(result):
@@ -313,7 +348,7 @@ def test_guide_names_only_what_exists(capfd):
     assert used <= set(COMMANDS)
     options = {o for p in _parser()._subparsers._group_actions[0].choices.values() for a in p._actions for o in a.option_strings}
     assert set(re.findall(r"(?<![\w-])--[a-z]+(?:-[a-z]+)*", text)) <= options
-    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "processed", "ps_678e"}
+    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "thickest_places", "slowest_places", "gate_solid_after_at_least_s", "processed", "ps_678e"}
     for word in re.findall(r"`([a-z]+(?:_\w+)+)`", text):
         assert word in known, word
 

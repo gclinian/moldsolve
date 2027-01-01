@@ -121,13 +121,32 @@ def sealed(cavity, part, gate, t_freeze) -> float | None:
     return float(times[hi])
 
 
+def _through(part, g: Spacing):
+    """Thickness in m at every cell, and the axis along which it is measured: the shortest straight run. Where walls meet, every straight run may lead along one of them, up a corner for example;
+    there the thickness is that of the largest ball that fits in near by, and the axis is -1."""
+    meet, ball = _junctions(part, g)
+    runs = np.stack([np.where(part, _run(part, g, ax) * h, np.inf) for ax, h in enumerate(g[:3])])
+    along = meet & (runs.min(0) > 1.25 * (ball + 0.5 * min(g[:3])))             # not at the free edge of a wall, where the run is across it and exact
+    return np.where(along, ball, runs.min(0)), np.where(along, -1, runs.argmin(0))
+
+
+def _junctions(part, g: Spacing):
+    """Cells where walls meet, and the diameter of the largest ball that fits into the part near them."""
+    from .shape import _walls, inscribed
+    normal, length, meet = _walls(part, g)
+    if not meet.any():
+        return meet, np.zeros(part.shape)
+    wall = part & normal.any(0)
+    reach = 0.75 * float(np.median(length.min(0)[wall])) if wall.any() else 0.0
+    w = [int(np.ceil(reach / h)) for h in g[:3]]
+    depth = np.where(part, inscribed(part, g), 0.0)
+    return meet, 2 * ndimage.maximum_filter(depth, [2 * k + 1 for k in w], mode="nearest") - 0.5 * min(g[:3])
+
+
 def thickness(part, g: Spacing) -> np.ndarray:
-    """m, the shortest of the straight runs through every cell along x, y and z."""
+    """m: the shortest of the straight runs through every cell along x, y and z, and where walls meet the largest ball that fits in."""
     part = np.asarray(part, bool)
-    best = np.full(part.shape, np.inf)
-    for ax, h in enumerate(g[:3]):
-        best = np.minimum(best, _run(part, g, ax) * h)
-    return np.where(part, best, 0.0)
+    return np.where(part, _through(part, g)[0], 0.0)
 
 
 def _run(part, g, ax):
@@ -143,18 +162,72 @@ def _run(part, g, ax):
 
 
 def missing_depth(part, void, g: Spacing) -> np.ndarray:
-    """m, per cell: the volume that is missing in the line through the wall at that place, as a depth. It shows as a void inside, as a sink mark of at most this depth on the surface, or as
-    something in between; which of them depends on how stiff the skin is."""
+    """m, per cell: the volume that is missing in the line through the wall at that place, as a depth; where walls meet, the missing share of the volume near by times the thickness. It shows as a void inside,
+    as a sink mark of at most this depth on the surface, or as something in between; which of them depends on how stiff the skin is."""
     part = np.asarray(part, bool)
-    runs = np.stack([np.where(part, _run(part, g, ax) * h, np.inf) for ax, h in enumerate(g[:3])])
-    thin = runs.argmin(0)
+    thick, axis = _through(part, g)
+    thick = np.where(part, thick, 0.0)
+    empty = np.where(part, np.nan_to_num(void), 0.0)
     out = np.zeros(part.shape)
     for ax, h in enumerate(g[:3]):
-        p = np.moveaxis(part, ax, -1)
-        v = np.moveaxis(np.where(part, np.nan_to_num(void), 0.0), ax, -1)
+        p, v = np.moveaxis(part, ax, -1), np.moveaxis(empty, ax, -1)
         edge = np.diff(np.pad(p, [(0, 0), (0, 0), (1, 0)]).astype(np.int8), axis=-1)
         key = np.cumsum(edge == 1).reshape(p.shape) * p
         total = np.bincount(key.ravel(), v.ravel()) * h
         total[0] = 0.0
-        out = np.where(part & (thin == ax), np.moveaxis(total[key], -1, ax), out)
+        out = np.where(part & (axis == ax), np.moveaxis(total[key], -1, ax), out)
+    meet = part & (axis < 0)
+    if meet.any():
+        w = [max(1, int(round(0.5 * float(np.median(thick[meet])) / h))) for h in g[:3]]
+        box = tuple(slice(max(w), max(w) + n) for n in part.shape)
+        mean = [ndimage.uniform_filter(_mirrored(a.astype(float), g, max(w)), [2 * k + 1 for k in w], mode="constant")[box] for a in (empty, part)]
+        out = np.where(meet, mean[0] / np.maximum(mean[1], 1e-12) * thick, out)
     return out
+
+
+def apart(x, v, n, distance):
+    """Indices of the n largest values at places that are apart from each other."""
+    order, out = np.argsort(-v, kind="stable"), []
+    while len(order) and len(out) < n:
+        out.append(int(order[0]))
+        order = order[((x[order] - x[order[0]]) ** 2).sum(1) > distance**2]
+    return out
+
+
+def peaks(a, g: Spacing, origin, n=3, least=0.0) -> list[tuple]:
+    """(value, place in m) of the n highest values of a field, apart from each other by at least a twentieth of the part. Only those above `least`."""
+    ijk = np.argwhere(np.isfinite(a) & (np.nan_to_num(a, nan=-np.inf) > least))
+    if not len(ijk):
+        return []
+    x, v = np.asarray(origin) + (ijk + 0.5) * np.array(g[:3]), a[tuple(ijk.T)]
+    size = float(np.linalg.norm(np.array(a.shape) * g[:3]))
+    return [(float(v[i]), tuple(float(q) for q in x[i])) for i in apart(x, v, n, max(0.05 * size, 3 * max(g[:3])))]
+
+
+class Weld(NamedTuple):
+    low: tuple              # m, corners of the box around it
+    high: tuple
+    length: float           # m, the diagonal of that box
+    angle: float            # degrees, mean meeting angle; 0 is head-on
+    temperature: float      # mean of the two fronts when they met, in the unit of the field given
+
+
+def welds(angle, temperature, g: Spacing, origin, n=6) -> list[Weld]:
+    """The weld lines as places with their length, the longest first. angle: from weld_lines."""
+    hit = np.isfinite(angle)
+    label, count = ndimage.label(ndimage.binary_dilation(hit, np.ones((3, 3, 3))), np.ones((3, 3, 3)))
+    out = []
+    for i, where in enumerate(ndimage.find_objects(label)):
+        m = hit[where] & (label[where] == i + 1)
+        ijk = np.argwhere(m) + [s.start for s in where]
+        lo, hi = (np.asarray(origin) + q * np.array(g[:3]) for q in (ijk.min(0), ijk.max(0) + 1))
+        out.append(Weld(tuple(map(float, lo)), tuple(map(float, hi)), float(np.linalg.norm(hi - lo)), float(angle[where][m].mean()), float(np.nanmean(temperature[where][m]))))
+    return sorted(out, key=lambda w: -w.length)[:n]
+
+
+def lacking(packed: PackResult, g: Spacing, v_set, give=0.0) -> np.ndarray:
+    """The void with what cells that are still melt at ejection will lack: they set outside the mould, without pressure, so their mass fills only part of their place. It becomes a void or a sink mark like
+    that of a cell that solidified without pressure in the mould; without it, they would seem to pull the solid around them together. v_set: m3/kg without pressure when the plastic sets."""
+    melt = np.isfinite(packed.T) & ~np.isfinite(packed.p_freeze) & (packed.mass > 0)
+    full = packed.mass * v_set / (g.vol * (1.0 + give * np.maximum(packed.p, 0.0)))
+    return np.where(melt, np.clip(1.0 - full, 0.0, 1.0), packed.void)

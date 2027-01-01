@@ -71,6 +71,18 @@ def _cut(text):
         raise argparse.ArgumentTypeError(f"{text!r}: write a section as axis=mm, e.g. y=0 or z=1.5") from None
 
 
+def _signs(argv) -> list[str]:
+    """argparse takes -39,-15,0.25 and the views -x, -y, -z for options; here they are values."""
+    out = []
+    for a in argv:
+        if re.fullmatch(r"-[\d.][\d.eE+-]*(,[\d.eE+-]+)+", a):
+            a = " " + a
+        if out and out[-1] == "--view" and a in ("-x", "-y", "-z"):
+            a = out.pop() + "=" + a
+        out.append(a)
+    return out
+
+
 def _log(quiet, short):
     """Progress goes to standard error if the answer is JSON. short: at most one line per 10 s about the time steps."""
     if quiet:
@@ -248,7 +260,7 @@ def main(argv=None) -> int:
         else:
             argv.insert(0, "run")
     try:
-        a = _parser().parse_args(argv)
+        a = _parser().parse_args(_signs(argv))
     except ValueError as e:
         print(json.dumps({"ok": False, "error": "input", "problems": [{"at": "", "problem": str(e)}]}, ensure_ascii=False)) if "--json" in argv else print(f"error: {e}", file=sys.stderr)
         return 2
