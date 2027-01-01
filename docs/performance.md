@@ -25,6 +25,8 @@ With the mould and its cooling channels calculated over 6 cycles first (`cooled.
 | 0.333 | 1,417,416 → 437,164 | 12 / 4.8 | **78 / 19** |
 | 0.25 | 2,740,864 → 807,590 | 26 / 9.7 | **193 / 32** |
 
+With sprue, runners and gates as a network (`runners.yaml`), on the CPU: 5.8 s instead of 4.4 s with 1 mm cells, 18.8 s instead of 16.4 s with 0.5 mm. The network adds 1.4 s and 2.4 s: its cost grows much more slowly than the number of cells, so its share falls.
+
 The fan rotor of `examples/fan/`, 120 mm across, with the mould, three channels and a brass insert, on the GPU:
 
 | Cell (mm) | Cells in the part | Cells in the mould | Mould | Fill | Pack and cool | Warp | **Total** |
