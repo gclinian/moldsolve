@@ -1,0 +1,13 @@
+# Free-cutting brass, the usual material of threaded inserts. Nearly the same as C36000. Values read on the pages named here on 2027-01-01.
+name: Brass CW614N (CuZn39Pb3)
+synthetic: false
+source: "https://www.aalco.co.uk/datasheets/Copper-and-Copper-Alloys-CW614N-Brass-Rod_31.ashx, physical properties"
+table:
+  T_C:     [20]
+  density: {values: [8470], unit: kg/m^3}
+  k:       {values: [123], unit: W/m/K, note: "113 on https://www.filtoprofiles.com/?p=766"}
+  cp:      {values: [377], unit: J/kg/K, source: "https://www.mfgrobots.com/Article/material/metal/37779.html, 20 C", note: "a collection of data that does not name its source; https://my.bikar.com/en_US/products/200_072-200-072-2 has the same number with a misprinted unit"}
+params:
+  E:       {value: 9.7e10, unit: Pa, source: "same as the file"}
+  nu:      {value: 0.34, unit: "-", source: "https://www.azom.com/article.aspx?ArticleID=6391", note: "of C36000"}
+  alpha:   {value: 2.09e-5, unit: 1/K, source: "same as the file"}

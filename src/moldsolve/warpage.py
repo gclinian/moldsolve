@@ -44,11 +44,11 @@ def slopes(part, a, ijk, sym):
     return np.stack(out)
 
 
-def release(part, g: Spacing, packed, eos, glass, T_room, *, give=0.0, how="warp", **kw) -> Warpage:
+def release(part, g: Spacing, packed, eos, glass, T_room, *, give=0.0, how="warp", metal=None, **kw) -> Warpage:
     """Ejection and cooling to T_room of a part packed with a glass (pack3d.pack): one elastic step from the stress and the mass of every voxel.
     The part must be cold at ejection, because nothing relaxes any more here. Voxels keep their deviatoric stress; how much they shrink follows
     from the volume that their mass has without pressure at T_room, with the crystals they have at ejection. Displacements count from the cavity, so what the part had already come off the wall is included.
-    how: "warp" solves with moldsolve.core.elastic, "jax-fem" with the same elements in JAX-FEM."""
+    how: "warp" solves with moldsolve.core.elastic, "jax-fem" with the same elements in JAX-FEM. metal: insert.Metal, inserts that stay in the part and hold on to it; the answer is for the plastic only."""
     K, G = 1.0 / float(eos.compressibility(0.0, T_room)), sum(glass.G)
     slack = np.zeros((*part.shape, 3, 3)) if packed.slack is None else packed.slack
     gone = np.trace(slack, axis1=-2, axis2=-1)
@@ -60,7 +60,21 @@ def release(part, g: Spacing, packed, eos, glass, T_room, *, give=0.0, how="warp
         from .core.elastic import warp as solver
     else:
         from .reference.jaxfem import warp as solver
-    return solver(part, g, shrink, E=9 * K * G / (3 * K + G), nu=(3 * K - 2 * G) / (2 * (3 * K + G)), stress0=stress, **kw)
+    E, nu = 9 * K * G / (3 * K + G), (3 * K - 2 * G) / (2 * (3 * K + G))
+    if metal is None:
+        return solver(part, g, shrink, E=E, nu=nu, stress0=stress, **kw)
+    m = metal.at
+    return _plastic_of(solver(part | m, g, np.where(m, metal.strain, shrink), E=np.where(m, metal.E, E), nu=np.where(m, metal.nu, nu), stress0=np.where(m[..., None, None], 0.0, stress), **kw), part | m, part, g)
+
+
+def _plastic_of(w: Warpage, whole, part, g) -> Warpage:
+    """The nodes and cells of `part`, in the order of voxel_mesh(part), of a result for `whole`."""
+    nodes, cells, _ = voxel_mesh(part, g)
+    n = np.array(part.shape) + 1
+    number = lambda x: np.ravel_multi_index(np.round(x / np.array(g[:3])).astype(int).T, n)
+    of = np.full(n.prod(), -1)
+    of[number(w.nodes)] = np.arange(len(w.nodes))
+    return w._replace(nodes=nodes, cells=cells, displacement=w.displacement[of[number(nodes)]], stress=w.stress[part[whole]])
 
 
 def few(a, most=4096):
@@ -78,7 +92,7 @@ def few(a, most=4096):
     return mean, number
 
 
-def release_with_fibres(part, g: Spacing, packed, eos, mix, a, T_room, *, give=0.0, **kw) -> Warpage:
+def release_with_fibres(part, g: Spacing, packed, eos, mix, a, T_room, *, give=0.0, metal=None, **kw) -> Warpage:
     """The same for a plastic with fibres: one elastic step with the stiffness of every voxel, from the contraction that it would have if it were free. mix: composite.Composite; a: orientation (*grid, 6).
     The solid is taken as elastic from the moment it sets, so what the mould does to it until ejection has no effect on its shape in the end. The change of volume follows from the mass of the voxel,
     as without fibres; how it divides into directions follows from stiffness and orientation."""
@@ -92,7 +106,15 @@ def release_with_fibres(part, g: Spacing, packed, eos, mix, a, T_room, *, give=0
     kinds, number = few(np.asarray(a, float)[part])
     held, kind = np.zeros((*part.shape, 3, 3)), np.zeros(part.shape, np.int32)
     held[part], kind[part] = matrix(mix.held(kinds, volume[part], fibre[part], number)), number
-    return solver(part, g, 0.0, stiffness=(mix.stiffness(kinds), kind), stress0=held, **kw)
+    C = mix.stiffness(kinds)
+    if metal is None:
+        return solver(part, g, 0.0, stiffness=(C, kind), stress0=held, **kw)
+    from .core.elastic import isotropic
+    m = metal.at
+    kinds, number = np.unique(np.stack([metal.E[m], metal.nu[m]], 1), axis=0, return_inverse=True)
+    kind[m] = len(C) + number.ravel()
+    held[m] = (-metal.strain[m] * metal.E[m] / (1 - 2 * metal.nu[m]))[:, None, None] * np.eye(3)
+    return _plastic_of(solver(part | m, g, 0.0, stiffness=(np.concatenate([C, isotropic(*kinds.T)]), kind), stress0=held, **kw), part | m, part, g)
 
 
 def form_error(w, g):

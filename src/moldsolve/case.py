@@ -17,11 +17,12 @@ import yaml
 
 from . import composite, crystal, fibre, findings, query, report, results, shape, vtk
 from .grid import Spacing
+from .materials import has as material_has
 from .materials import find, load_yaml, overview, table_value, thermal
 from .mould import Channel, build, pipe_film
 from .pvt import tait_from_yaml
 from .results import PackResult
-from .schema import CASE, CHANNEL, GATE, REGION, CaseError, completed, problems
+from .schema import CASE, CHANNEL, GATE, INSERT, REGION, CaseError, completed, problems
 from .viscoelastic import sets_at, solid_from_yaml
 
 
@@ -65,7 +66,7 @@ def fingerprint(c: dict) -> str:
         v = "?"
     plain = lambda x: {k: plain(y) for k, y in x.items()} if isinstance(x, dict) else [plain(y) for y in x] if isinstance(x, (list, tuple)) else int(x) if isinstance(x, float) and x.is_integer() else x      # 220.0 is 220
     h = hashlib.sha256(json.dumps([v, {k: plain(x) for k, x in c["given"].items() if k not in ("name", "output") and x is not None}], sort_keys=True, default=str).encode())
-    for f in [*c["stl"], *(r["stl"] for k in ("gates", "cut_off", "wall_regions") for r in c[k] if r.get("stl")), c["material"], *((c["cooling"] or {}).get(k) for k in ("steel", "coolant"))]:
+    for f in [*c["stl"], *(r["stl"] for k in ("gates", "cut_off", "wall_regions", "inserts") for r in c[k] if r.get("stl")), *(r["material"] for r in c["inserts"]), c["material"], *((c["cooling"] or {}).get(k) for k in ("steel", "coolant"))]:
         if f:
             h.update(hashlib.sha256(Path(f).read_bytes()).digest())
     return h.hexdigest()[:16]
@@ -107,10 +108,15 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
     if sound("wall_regions"):
         c["wall_regions"] = [x | {"at": f"wall_regions[{i}]"} for i, x in enumerate(each("wall_regions"))]
         regions += c["wall_regions"]
+    if sound("inserts"):
+        c["inserts"] = [completed(x, INSERT) | {"at": f"inserts[{i}]"} for i, x in enumerate(each("inserts"))]
+        regions += c["inserts"]
     for r in regions:
         kind = {k for k in REGION if r.get(k) is not None}
-        if kind not in ({"box"}, {"centre", "radius"}, {"stl"}):
-            say(r["at"], "give either `box: [[x, y, z], [x, y, z]]`, or `centre` and `radius`, in mm, or `stl`")
+        if kind not in ({"box"}, {"centre", "radius"}, {"stl"}, {"cylinder", "radius"}, {"cylinder", "radius", "hole_radius"}):
+            say(r["at"], "give either `box: [[x, y, z], [x, y, z]]`, or `centre` and `radius`, or `cylinder: [[x, y, z], [x, y, z]]` and `radius`, in mm, or `stl`")
+        elif "cylinder" in kind and (r["cylinder"][0] == r["cylinder"][1] or (r.get("hole_radius") or 0) >= r["radius"]):
+            say(r["at"], "the ends of a cylinder must lie apart, and its hole must be smaller than the cylinder")
         elif kind == {"box"} and any(a > b for a, b in zip(*r["box"])):
             say(f"{r['at']}.box", "the first corner must be the lower one in x, y and z")
     if sound("numerics"):
@@ -152,8 +158,15 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
         for i, x in enumerate(q["channels"]):
             if (x["flow_l_min"] is None) == (x["h_film"] is None) or (x["flow_l_min"] and not q["coolant"]):
                 say(f"cooling.channels[{i}]", "give either flow_l_min (and `coolant`, its material file) or h_film")
-        for k in ("steel", "coolant"):
-            q[k] = q[k] and file(f"cooling.{k}", q[k], k)
+        for k, use in (("steel", "metal"), ("coolant", "coolant")):
+            q[k] = q[k] and file(f"cooling.{k}", q[k], use)
+    if sound("inserts"):
+        for x in c["inserts"]:
+            x["material"] = f = file(f"{x['at']}.material", x["material"], "metal")
+            if f and overview(f)["use"] == "metal" and (gone := [k for k in ("E", "nu", "alpha") if not material_has(load_yaml(f), k)] + [k for k in ("k", "cp") if k not in load_yaml(f)["table"]]):
+                say(f"{x['at']}.material", f"{Path(f).name} lacks {', '.join(gone)}")
+        if c["inserts"] and sound("numerics") and c["numerics"]["elastic"] != "warp":
+            say("numerics.elastic", "only warp can take inserts into account")
     if has("material") and sound("material"):
         c["material"] = file("material", c["material"], "plastic")
         about = overview(c["material"]) if c["material"] else {}
@@ -179,18 +192,79 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
 
 def _region(v: shape.Voxels, r: dict, unit=1e-3):
     """Cells of the part in a region of the case file."""
-    if r.get("box") is not None:
-        m = v.select(box=np.array(r["box"], float) * 1e-3)
-    elif r.get("stl") is not None:
-        m = shape.winding(shape.read_surface(r["stl"], unit), *v.centres()) > 0
-    else:
-        m = v.select(sphere=(np.array(r["centre"], float) * 1e-3, float(r["radius"]) * 1e-3))
-    m = m & v.part
+    m = _inside(v, r, unit) & v.part
     if not m.any():
         lo, hi = 1e3 * v.origin, 1e3 * (v.origin + np.array(v.part.shape) * v.g[:3])
         mm = lambda a: "[" + ", ".join(f"{x:.4g}" for x in a) + "]"
         raise CaseError([{"at": r["at"], "problem": f"no cell of the part has its centre there. The modelled part reaches from {mm(lo)} to {mm(hi)} mm, in cells of {mm(1e3 * np.array(v.g[:3]))} mm"}])
     return m
+
+
+def _inside(v: shape.Voxels, r: dict, unit):
+    """Cells of the grid in a region of the case file."""
+    if r.get("box") is not None:
+        return v.select(box=np.array(r["box"], float) * 1e-3)
+    if r.get("stl") is not None:
+        return shape.winding(shape.read_surface(r["stl"], unit), *v.centres()) > 0
+    if r.get("cylinder") is not None:
+        return v.select(cylinder=(*np.array(r["cylinder"], float) * 1e-3, float(r["radius"]) * 1e-3, float(r.get("hole_radius") or 0) * 1e-3))
+    return v.select(sphere=(np.array(r["centre"], float) * 1e-3, float(r["radius"]) * 1e-3))
+
+
+def _corners(r: dict, unit):
+    """Low and high corner of the box around a region, m."""
+    if r.get("box") is not None:
+        return np.array(r["box"], float) * 1e-3
+    if r.get("stl") is not None:
+        t = shape.read_surface(r["stl"], unit)
+        return t.min((0, 1)), t.max((0, 1))
+    R = float(r["radius"]) * 1e-3
+    a, b = np.array(r["cylinder"] if r.get("cylinder") is not None else [r["centre"]] * 2, float) * 1e-3
+    wide = R * np.sqrt(np.maximum(1 - ((b - a) / np.linalg.norm(b - a)) ** 2, 0)) if r.get("cylinder") is not None else R
+    return np.minimum(a, b) - wide, np.maximum(a, b) + wide
+
+
+def _with_inserts(c: dict, v: shape.Voxels, unit) -> shape.Voxels:
+    """Takes the cells of the metal inserts out of the part, and those of the holes in them, which a pin of the mould fills."""
+    pins = [r | {"radius": r["hole_radius"], "hole_radius": None} for r in c["inserts"] if r.get("hole_radius")]
+    kind = np.zeros(v.part.shape, np.int8)
+    for i, r in enumerate(c["inserts"]):
+        m, wrong = _inside(v, r, unit), lambda text: CaseError([{"at": r["at"], "problem": text}])
+        if not (m & (kind == 0)).any():
+            raise wrong("no cell has its centre there: it is thinner than a cell, lies behind a plane of symmetry, or is covered by the inserts before it")
+        for ax in range(3):
+            if v.g.sym[2 * ax]:                                     # the plane is the low side of the grid
+                there = v.origin.copy()
+                there[ax] -= v.part.shape[ax] * v.g[ax]
+                if (np.flip(_inside(v._replace(origin=there), r, unit), ax) != m).sum() > 0.02 * m.sum():
+                    raise wrong(f"it is not symmetric about the plane {'xyz'[ax]} = {1e3 * v.origin[ax]:g} mm")
+        kind[m & (kind == 0)] = i + 1
+    part = v.part & (kind == 0) & ~np.logical_or.reduce([np.zeros(kind.shape, bool), *(_inside(v, r, unit) for r in pins)])
+    around = np.pad(part, 1)
+    near = np.logical_or.reduce([np.roll(around, s, ax) for ax in range(3) for s in (1, -1)])[1:-1, 1:-1, 1:-1]
+    for i, r in enumerate(c["inserts"]):
+        if not (near & (kind == i + 1)).any():
+            raise CaseError([{"at": r["at"], "problem": "it does not touch the plastic"}])
+    return v._replace(part=part, inserts=kind)
+
+
+def _heat_of_inserts(c, v, num):
+    """insert.Inserts for a run."""
+    from .insert import Inserts
+    docs, T0 = [load_yaml(r["material"]) for r in c["inserts"]], [r["start_C"] + 273.15 for r in c["inserts"]]
+    contact = float(np.median(np.array(c["h_wall"], float)[:, 1])) if np.ndim(c["h_wall"]) else c["h_wall"]
+    of = lambda k: np.array([table_value(d, k, T) for d, T in zip(docs, T0)])
+    return Inserts(v.inserts, num, v.g[:3], v.g.sym, k=of("k"), rhocp=of("density") * of("cp"), T0=T0, h_mould=[r["h_mould"] or contact for r in c["inserts"]])
+
+
+def _about_inserts(c, v, warm=None) -> list[dict]:
+    share, out = 2 ** sum(v.g.sym), []
+    for i, r in enumerate(c["inserts"]):
+        size = share * float((v.inserts == i + 1).sum() * v.g.vol)
+        out.append({"material": Path(r["material"]).stem, "volume_cm3": float(f"{1e6 * size:.4g}"), "mass_g": float(f"{1e3 * size * table_value(load_yaml(r['material']), 'density', r['start_C'] + 273.15):.4g}")})
+        if warm:
+            out[-1] |= {"at_ejection_C": round(float(warm.mean()[i]) - 273.15, 1), "surface_max_C": round(float(warm.peak[i]) - 273.15, 1)}
+    return out
 
 
 def assumed(c: dict) -> list[str]:
@@ -218,14 +292,16 @@ def mesh(c: dict):
     """Voxels of a case, its gate cells, the cells that remain after the gate is cut off, and remarks on the resolution."""
     from scipy import ndimage
     unit = c["stl_unit_mm"] * 1e-3
-    v = shape.voxelise(np.concatenate([shape.read_surface(f, unit) for f in c["stl"]]), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()})
+    v = shape.voxelise(np.concatenate([shape.read_surface(f, unit) for f in c["stl"]]), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()}, [_corners(r, unit) for r in c["inserts"]])
+    if c["inserts"]:
+        v = _with_inserts(c, v, unit)
     remarks, (label, n) = [], ndimage.label(v.part)
     gate = np.logical_or.reduce([_region(v, x, unit) for x in c["gates"]])
     if n > 1:                                                       # cells that touch only along an edge do not exchange melt
         size, home = np.bincount(label.ravel())[1:], np.unique(label[gate])
         lost = 1 - size[home - 1].sum() / size.sum()
         if len(home) > 1 or lost > 0.01:
-            raise ValueError(f"on this grid the part falls into {n} separate pieces ({lost:.1%} of it cannot be reached from the gate): use smaller cells")
+            raise ValueError(f"on this grid the part falls into {n} separate pieces ({lost:.1%} of it cannot be reached from the gate): use smaller cells" + (", or take plastic that an insert encloses out of the part" if c["inserts"] else ""))
         v, remarks = v._replace(part=label == home[0]), [f"{lost:.2%} of the volume was cut off by the grid and left out"]
     part = v.part.copy()
     for r in c["cut_off"]:
@@ -238,6 +314,8 @@ def mesh(c: dict):
         remarks.append(f"only {at_gate} cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage")
     if abs(v.fit - 1) > 0.02:
         remarks.append(f"the voxels have {v.fit - 1:+.1%} more volume than the STL surface")
+    if c["inserts"]:
+        remarks.append("inserts: the plastic is taken to hold on to them everywhere. Real plastic can come off where it shrinks away from the metal" + ("; the mould temperature is calculated as if they were steel of the mould" if c["cooling"] else ""))
     return v, gate, part, remarks
 
 
@@ -374,6 +452,8 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     F = Filling(cavity, [_region(v, x, c["stl_unit_mm"] * 1e-3) for x in c["gates"]], g.sym, g[:3], lambda d: law.from_yaml(d, doc), T_melt=T_melt, T_wall=0.0, k=k,
                 rhocp=float((cp[0] if crystals else cp)(T_melt)) / float(eos.v(2e7, T_melt)), cp=cp, h_wall=[[1e6 * p, h] for p, h in c["h_wall"]] if np.ndim(c["h_wall"]) else c["h_wall"], crystals=crystals, fibres=fibres, device=dev)
     wall = F.T_wall = _wall_temperature(c, v, cycle, F.num)
+    if c["inserts"]:
+        F.inserts = _heat_of_inserts(c, v, F.num)
     now = lambda s, t, d: f"  {s:5d}  {t:.4g} s  gate {d['p_gate'] / 1e6:.3g} MPa  "
     log(f"filling on {dev.name}")
     if np.ndim(c["flow_cm3_s"]):
@@ -478,12 +558,14 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     if pr.void is not None:
         cells["missing_depth_um"] = np.where(cavity, 1e6 * results.missing_depth(cavity, pr.void, g), np.nan)
         out |= {"missing_depth_max_um": float(np.nanmax(cells["missing_depth_um"][part])), "deepest_sinks": findings.deepest(part, cells["missing_depth_um"], g, v.origin)}
+    if c["inserts"]:
+        out["inserts"] = _about_inserts(c, v, F.inserts)
     if tool:
         cells["mould_surface_C"] = np.full(cavity.shape, np.nan)
         cells["mould_surface_C"][cycle.skin] = cycle.at_skin.mean(0) - C0
     write()
     out["wall_time_s"] = {"mould": t_mould - t0, "fill": t1 - t_mould, "pack": t2 - t1}
-    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | (dict(crystallised=pr.crystallised) if crystals else {}) | (dict(fibres=turned) if fibres else {})
+    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | (dict(crystallised=pr.crystallised) if crystals else {}) | (dict(fibres=turned) if fibres else {}) | (dict(inserts=v.inserts, insert_T=F.inserts.box()) if c["inserts"] else {})
     if warp and glass is not None:
         view |= {"part": part, "warped": _eject(c, doc, state, out, log, dev)}
     elif glass is not None:
@@ -515,10 +597,14 @@ def _eject(c, doc, state, out, log, dev):
     log("ejection and warpage")
     t0, g, part, T_room, eos = time.time(), Spacing(*(float(h) for h in state["spacing"]), tuple(bool(b) for b in state["sym"])), state["part"], c["room_C"] + 273.15, tait_from_yaml(doc)
     packed = PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised"))
+    held = {}
+    if "inserts" in state:
+        from .insert import metal
+        held = {"metal": metal(state["inserts"], [load_yaml(r["material"]) for r in c["inserts"]], state["insert_T"], T_room)}
     if "fibres" in state:
-        w = release_with_fibres(part, g, packed, eos, composite.from_yaml(doc), state["fibres"], T_room, give=float(state["give"]), device=dev)
+        w = release_with_fibres(part, g, packed, eos, composite.from_yaml(doc), state["fibres"], T_room, give=float(state["give"]), device=dev, **held)
     else:
-        w = release(part, g, packed, eos, solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, **({"device": dev} if how == "warp" else {}))
+        w = release(part, g, packed, eos, solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, **held, **({"device": dev} if how == "warp" else {}))
     s, left, weight = form_error(w, g)
     size = np.linalg.norm(left, axis=1)
     dev = w.stress - np.trace(w.stress, axis1=1, axis2=2)[:, None, None] / 3 * np.eye(3)

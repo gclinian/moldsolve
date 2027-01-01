@@ -66,6 +66,7 @@ eject_s: 25                                 # from the start of injection
 ```
 
 - `symmetry_mm: {y: 0}` halves the cells. Part, gate and cooling must all be symmetric about that plane.
+- Metal parts that are moulded in: `inserts: [{cylinder: [[12, 0, 0], [12, 0, 6]], radius: 2.5, hole_radius: 1.2, material: brass_cw614n, start_C: 30}]`. Ask for their material and temperature too.
 - `--set` changes any entry: `--set pack_MPa="[[0, 60], [8, 60], [8.1, 0]]"`, `--set switch_over.filled=0.98`, `--set gates[1].opens_s=0.4`. `null` takes an entry out: `--set fill_time_s=null --set flow_cm3_s=12`.
 - The results of a variant get their own name, so they do not overwrite the first ones. `--name` chooses it.
 
@@ -91,7 +92,7 @@ eject_s: 25                                 # from the start of injection
 
 Compared with four published experiments on plates: cavity pressure within 1 to 5 MPa rms at peaks of 40 to 60 MPa; shrinkage within 0.12 to 0.16 percentage points rms; residual stress has the right shape but is 1.4 to 2.4 times too high. **Warpage of a real part has never been compared with a measurement**: use it to rank variants, not as a tolerance. Say this when you report such numbers.
 
-With fibres, shrinkage and warpage were not compared with any measurement. Not modelled: inserts, back pressure of trapped air, jetting, curved cooling channels, deformation of cores.
+With fibres, shrinkage and warpage were not compared with any measurement. The same is true of metal inserts. Not modelled: back pressure of trapped air, jetting, curved cooling channels, deformation of cores.
 
 ## When something goes wrong
 

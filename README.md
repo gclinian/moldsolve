@@ -12,6 +12,7 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 - **Packing and cooling**: pressure-dependent volume, gate freeze-off, sink marks and voids, shrinkage.
 - **Semi-crystalline plastics**: crystallisation kinetics (Schneider, Nakamura) with their heat, volume and effect on the viscosity.
 - **Short fibres**: orientation during filling, and with it stiffness, shrinkage and warpage in each direction.
+- **Metal inserts**: their temperature during the cycle, the flow around them, and the stress and warpage because they do not shrink with the plastic.
 - **Mould**: steady cycle with cooling channels, film coefficient from the flow rate.
 - **Warpage and residual stress**: viscoelastic solidification, or elastic where no relaxation data exist.
 - **Results**: one HTML page with the part in 3-D, the filling as an animation, curves and numbers; files for ParaView; a JSON summary.
@@ -21,7 +22,7 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 
 ## Can it replace commercial software?
 
-Not yet. It covers the steps above for parts of plastic, also with short fibres. What is known about the accuracy:
+Not yet. It covers the steps above for parts of plastic, also with short fibres and metal inserts. What is known about the accuracy:
 
 | | Result |
 |---|---|
@@ -31,12 +32,12 @@ Not yet. It covers the steps above for parts of plastic, also with short fibres.
 | Shrinkage, polystyrene plate, 11 conditions | error 0.12 (along the flow) and 0.16 (across) percentage points rms, measured 0.27 to 0.68 %. It falls with the packing pressure as it should, but only 50 to 60 % as much as measured |
 | Orientation of glass fibres, disk | 0.09 to 0.15 rms along the flow, where two measured disks differ by 0.05 to 0.11. Parameters from a rheometer |
 | Residual stress | right shape, but too large: the peak is 1.4 to 1.5 times (ABS) and 2.4 times (polystyrene) the measured one, the tension in the core about 3 times. An independent one-dimensional model gives the same. Part of this may be relaxation during the measurement, which is not proven |
-| Warpage of a real part, shrinkage with fibres | not compared with any measurement |
+| Warpage of a real part, shrinkage with fibres, metal inserts | not compared with any measurement |
 | Commercial software | not compared, neither accuracy nor speed |
 
 Nothing was fitted to these measurements, but they were not blind predictions either; [the comparison](docs/validation.md) lists what was chosen after seeing the data.
 
-**Missing**: inserts and two-component parts, runner networks, venting, curved cooling channels, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
+**Missing**: two-component parts, runner networks, venting, curved cooling channels, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
 
 ## Install
 
@@ -102,7 +103,7 @@ They come with the program: `material: ps_678e` is enough. `moldsolve materials`
 | `abs_novodur_p2x` | ABS Novodur P2X, complete (p-v-T of a sister grade) | Zoetelief et al. 1996 |
 | `pmma` | PMMA, values of **two grades**, partly second-hand; the solid is elastic | several |
 | `pc`, `pc_oq1030`, `pc_oq3820`, `ps` | polycarbonate, polystyrene, **incomplete**: no run possible | several |
-| `steel_stavax`, `water` | mould steel, coolant | supplier, textbook |
+| `steel_stavax`, `brass_cw614n`, `water` | mould steel or inserts, threaded inserts, coolant | suppliers, data collections, textbook |
 
 Every value has its source in the file; what was not found is `null`. Cross-WLF and Tait coefficients from a data sheet can be entered directly.
 

@@ -388,3 +388,26 @@ def test_tools_for_agents(part, result):
             q = await call("compare_results", results=[str(result), mine])
             assert q["different_input"] == {"pack_MPa": [[[0, 40], [10, 40]], [[0, 20], [10, 20]]]} and q["results"]["mean_linear_shrinkage_percent"]["change"] > 0
     asyncio.run(work())
+
+
+def test_metal_insert(part, result, capfd, tmp_path):
+    """The plate with a brass bush around a pin of the mould: what check and the run say about it, that the elastic step can be made later, and what is refused."""
+    bush = {"cylinder": [[12, 0, 0], [12, 0, 3]], "radius": 2.5, "hole_radius": 1.2, "material": "brass_cw614n", "start_C": 30}
+    path = part / "bush.yaml"
+    path.write_text(yaml.safe_dump(yaml.safe_load((part / "plate.yaml").read_text()) | {"inserts": [bush], "cell_mm": [0.5, 0.5, 0.5]}))
+    _, c = ask(capfd, "check", path)
+    (said,) = c["inserts"]
+    size = np.pi * (2.5**2 - 1.2**2) * 3e-3                                     # cm3; it stands out of the plate by 1 mm, so the grid is higher than the part
+    assert said["volume_cm3"] == pytest.approx(size, rel=0.1) and said["mass_g"] == pytest.approx(8.47 * size, rel=0.1) and c["grid"][2] == 6
+    assert c["volume_cm3"] == pytest.approx(0.4 - np.pi * 2.5**2 * 2e-3, rel=0.03) and any("hold on to them" in r for r in c["remarks"])
+    _, whole = ask(capfd, "run", path, "--quiet")
+    warm = whole["inserts"][0]
+    assert 50 < warm["at_ejection_C"] < 75 and warm["at_ejection_C"] < warm["surface_max_C"] < 200 and whole["weld_lines"] and whole["solid_at_ejection"] == 1
+    _, free = ask(capfd, "run", path, "--quiet", "--name", "hole", "--set", 'inserts=null', "--set", 'cell_mm=[0.5,0.5,0.5]')
+    assert whole["residual_stress_mises_max_MPa"] > 1.2 * free["residual_stress_mises_max_MPa"] and whole["part_mass_g"] < free["part_mass_g"]
+    ask(capfd, "run", path, "--quiet", "--name", "later", "--no-warp")
+    _, later = ask(capfd, "run", path, "--quiet", "--name", "later", "--warp-only")
+    assert later["warpage_max_um"] == pytest.approx(whole["warpage_max_um"], rel=1e-3) and later["inserts"] == whole["inserts"]
+    for change, word in (({"material": "ps_678e"}, "not of a metal"), ({"cylinder": [[12, 1, 0], [12, 1, 3]]}, "not symmetric"), ({"cylinder": [[12, 0, 9], [12, 0, 12]]}, "does not touch"), ({"hole_radius": 3}, "smaller than the cylinder"), ({"material": "water"}, "not of a metal")):
+        code, no = ask(capfd, "check", path, "--set", "inserts=" + json.dumps([bush | change]))
+        assert code == 2 and word in no["problems"][0]["problem"] and no["problems"][0]["at"].startswith("inserts[0]"), no

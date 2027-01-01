@@ -34,13 +34,20 @@ POINT = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems"
 REGION = {
     "box": {"type": "array", "items": POINT, "minItems": 2, "maxItems": 2, "description": "[[x, y, z], [x, y, z]], low and high corner, mm. A cell belongs to it if its centre lies inside", "default": None},
     "centre": {**POINT, "description": "of a sphere, mm; with radius", "default": None},
-    "radius": _number("of the sphere, mm", exclusiveMinimum=0),
+    "cylinder": {"type": "array", "items": POINT, "minItems": 2, "maxItems": 2, "description": "the two ends of its axis, mm; with radius", "default": None},
+    "radius": _number("of the sphere or the cylinder, mm", exclusiveMinimum=0),
+    "hole_radius": _number("of a hole along the axis of the cylinder, mm; in an insert, a pin of the mould fills it", exclusiveMinimum=0),
     "stl": {"type": "string", "description": "closed surface of the region", "default": None},
 }
-GATE = _object("where the melt enters: box, centre with radius, or stl. Put it at the far end of the gate land, not at the part itself", REGION | {
+GATE = _object("where the melt enters: box, centre with radius, cylinder with radius, or stl. Put it at the far end of the gate land, not at the part itself", REGION | {
     "opens_s": _number("when its valve opens, s", 0.0, minimum=0),
     "opens_when_reached": {"type": "boolean", "description": "the valve opens as soon as melt from another gate arrives", "default": False},
     "closes_s": _number("when its valve shuts, s"),
+})
+INSERT = _object("metal part that lies in the mould and is moulded in: box, cylinder with radius (and hole_radius), centre with radius, or stl. It may be a hollow in the surface of the part or overlap it; there it takes the place of the plastic", REGION | {
+    "material": {"type": "string", "description": "material file of a metal, e.g. brass_c36000 or steel_stavax", "default": REQUIRED},
+    "start_C": _number("its temperature when the injection starts: near wall_C if it lies in the closed mould for long, near room_C if it is put in just before", REQUIRED),
+    "h_mould": _number("heat transfer between it and the mould, W/m2K; by default that of the plastic, h_wall", exclusiveMinimum=0),
 })
 CUT = _object("region removed before the part warps, usually the gate", REGION)
 CHANNEL = _object("straight cooling channel(s) through the whole mould; give flow_l_min or h_film", {
@@ -78,6 +85,7 @@ CASE = _object("One injection-moulding run. Lengths in mm, temperatures in C, pr
                "description": "heat transfer between plastic and mould, W/m2K: one value, or rows [MPa, W/m2K]"},
     "room_C": _number("room temperature, at which shrinkage and warpage are given", 23.0),
     "wall_regions": _listed("parts of the wall with a temperature of their own, e.g. a hot runner", _object("region with its temperature", REGION | {"wall_C": _number("temperature there", REQUIRED)}), []),
+    "inserts": _listed("metal parts that are moulded in", INSERT, []),
     "flow_cm3_s": {"type": ["number", "array"], "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "exclusiveMinimum": 0, "default": None,
                    "description": "flow rate into the whole part: one value, or rows [filled fraction, cm3/s]; or give fill_time_s"},
     "fill_time_s": _number("time in which the cavity fills at a constant flow rate; or give flow_cm3_s", exclusiveMinimum=0),
@@ -134,6 +142,7 @@ RESULTS = {             # name in the summary: (unit, meaning)
     "warpage_max_um": ("um", "largest distance from the uniformly shrunk shape, after the best rigid motion"),
     "warpage_rms_um": ("um", "the same, root mean square"),
     "residual_stress_mises_max_MPa": ("MPa", "highest in any cell. Calculated residual stresses were 1.4 to 2.4 times the measured ones in two experiments"),
+    "inserts": ("", "for each insert its volume and mass (whole part), its mean temperature at ejection, and the highest temperature that its surface reached"),
     "walls": ("", "how flat walls normal to an axis are bent after shrinkage is taken out, the most bent first, at most 8. bow_um: how far the middle stands out against the ends, along each other axis; tilt_um: from its low to its high end. Plus is towards the positive direction of normal_to"),
     "mould": ("", "with cooling: cycles calculated, heat per cycle (J), temperature of the cavity surface (C)"),
     "wall_time_s": ("s", "computing time of the steps"),

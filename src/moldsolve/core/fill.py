@@ -511,7 +511,7 @@ class Filling:
         w.k, w.kc = float(kT.max()), z(1 if even else n, F)
         w.kc.fill_(w.k)
         kT = None if even else [dev.array(a, F) for a in kT]
-        self.T_wall = T_wall
+        self.T_wall, self.inserts = T_wall, None                     # insert.Inserts, if the owner sets it
         self.f, self.f2, self.give = z(n), z(n), z(n)
         self.T, self.T2, self.src, self.share, self.when = z(n, F), z(n, F), z(n, F), z(n, F), z(n, F)
         self.T.fill_(self.T_melt), self.when.fill_(math.nan)
@@ -626,10 +626,17 @@ class Filling:
 
     def set_wall(self, t):
         T = self.T_wall(t) if callable(self.T_wall) else self.T_wall
+        if self.inserts:
+            T = self.inserts.over(self.num.pack(T) if np.ndim(T) == 3 else T)
         if np.ndim(T):
             self.wall.T.assign(np.asarray(self.num.pack(T) if np.ndim(T) == 3 else T, np.float32))
         else:
             self.wall.T.fill_(float(T))
+
+    def warm_inserts(self, dt):
+        """After the heat conduction of a step."""
+        if self.inserts:
+            self.inserts.exchange(dt, self.gain.numpy(), self.T.numpy(), self.wall.T.numpy())
 
     def open(self, which, pressure):
         """Cells of the open gates are held at the pressure. They and the cells next to them, where the flow begins, count as full of fresh melt."""
@@ -710,6 +717,7 @@ class Filling:
             self.heat()
             self.set_wall(t + dt)
             self.conduction.step(dt, self.rhocp * self.low)
+            self.warm_inserts(dt)
             t += dt
             injected += now * dt
             self.time.assign([t])

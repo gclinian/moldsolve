@@ -859,6 +859,7 @@ class Packing:
             fill.set_wall(t + d)
             do["start"]()
             self.conduction.step(d, 0.8 * fill.rhocp * min(1.0, self.low))
+            fill.warm_inserts(d)
             do["old"]()
             krylov, failed = 0, 0
             for i in range(newton if step else 10):

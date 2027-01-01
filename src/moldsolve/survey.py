@@ -290,5 +290,5 @@ def check(path, change: dict | None = None) -> dict:
     cells = int(v.part.sum())
     return {"case": str(path), "name": c["name"], "ready": True, "grid": list(v.part.shape), "cell_mm": [float(f"{1e3 * h:.4g}") for h in g[:3]], "cells": cells, "modelled_fraction": 1 / share, "volume_cm3": float(f"{1e6 * volume:.4g}"),
             "cells_across": {"thinnest_5pct_of_the_part": int(np.percentile(across[v.part], 5)), "gate": int(across[gate].min())}, "gate_cells": int(gate.sum()), "cut_off_share": float(f"{1 - part.sum() / cells:.3g}"),
-            "flow_cm3_s": flow, "walls_solid_after_about_s": times, "gate_solid_after_at_least_s": freeze, "slowest_places": slow, "material": about["material"],
+            "flow_cm3_s": flow, "walls_solid_after_about_s": times, "gate_solid_after_at_least_s": freeze, "slowest_places": slow, "material": about["material"], **({"inserts": case._about_inserts(c, v)} if c["inserts"] else {}),
             "about_s": seconds(cells, packing_steps(end if last is None else last, max(end - filling, 0.0), c["numerics"]["dt_max"])), "results": str(c["output"] / c["name"]) + ".json", "remarks": remarks}

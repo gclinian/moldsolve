@@ -125,23 +125,30 @@ class Voxels(NamedTuple):
     g: Spacing
     origin: np.ndarray      # m, low corner of cell (0, 0, 0)
     fit: float              # volume of the voxels / volume of the surface, both for the modelled fraction; nan if shells overlap
+    inserts: np.ndarray | None = None       # 0 outside of the metal inserts, i in the i-th one; none of these cells is in `part`
 
     def centres(self):
         return [self.origin[a] + (np.arange(n) + 0.5) * self.g[a] for a, n in enumerate(self.part.shape)]
 
-    def select(self, *, box=None, sphere=None):
-        """Cells of the grid whose centre lies in a box ((x, y, z) low, (x, y, z) high) or a sphere (centre, radius)."""
+    def select(self, *, box=None, sphere=None, cylinder=None):
+        """Cells of the grid whose centre lies in a box ((x, y, z) low, (x, y, z) high), a sphere (centre, radius) or a cylinder (end, end, radius, radius of a hole along its axis)."""
         X = np.meshgrid(*self.centres(), indexing="ij", sparse=True)
         if box is not None:
             return np.logical_and.reduce(np.broadcast_arrays(*[(c >= lo) & (c <= hi) for c, lo, hi in zip(X, *box)]))
+        if cylinder is not None:
+            a, b = np.asarray(cylinder[0], float), np.asarray(cylinder[1], float)
+            length = float(np.linalg.norm(b - a))
+            along = sum((c - m) * d for c, m, d in zip(X, a, (b - a) / length))
+            off = sum((c - m) ** 2 for c, m in zip(X, a)) - along**2
+            return (along >= 0) & (along <= length) & (off <= cylinder[2] ** 2) & (off >= cylinder[3] ** 2)
         return sum((c - m) ** 2 for c, m in zip(X, sphere[0])) <= sphere[1] ** 2
 
 
-def voxelise(triangles, cell, symmetry: dict | None = None) -> Voxels:
+def voxelise(triangles, cell, symmetry: dict | None = None, reach=()) -> Voxels:
     """cell: largest cell size, one value or one per axis. The cells are adjusted so that they end exactly on the bounding box.
-    symmetry: {axis: position}, e.g. {1: 0.0}: only the part above y = 0 is modelled, and the plane is a symmetry plane."""
+    symmetry: {axis: position}, e.g. {1: 0.0}: only the part above y = 0 is modelled, and the plane is a symmetry plane. reach: corners (low, high) of other things for which the grid must have room."""
     t, symmetry = np.asarray(triangles, float), symmetry or {}
-    lo, hi = t.min((0, 1)), t.max((0, 1))
+    lo, hi = np.min([t.min((0, 1)), *(a for a, _ in reach)], 0), np.max([t.max((0, 1)), *(b for _, b in reach)], 0)
     for ax, at in symmetry.items():
         if not lo[ax] < at < hi[ax]:
             raise ValueError(f"the symmetry plane {'xyz'[ax]} = {at:g} m does not cut the part ({lo[ax]:g} to {hi[ax]:g} m)")

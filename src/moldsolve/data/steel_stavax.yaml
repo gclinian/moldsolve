@@ -9,4 +9,5 @@ table:
   cp:      {values: [460, null, null], unit: J/kg/K, note: "given at 20 C only; used at every temperature"}
 params:
   E:       {value: 2.0e11, unit: Pa, source: "same table", locator: "20 C", note: "1.9e11 at 200 C"}
+  nu:      {value: 0.28, unit: "-", source: "https://rolledalloys.com/wp-content/uploads/420_DS_USA.pdf", locator: "Poisson Ratio 0.28", note: "of AISI 420 in general, not of this grade. Only used if it is the material of an insert"}
   alpha:   {value: 1.10e-5, unit: 1/K, source: "same table", locator: "20 to 200 C", note: "not used yet: the mould is rigid"}

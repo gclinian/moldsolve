@@ -16,6 +16,7 @@
 | `wall_C` **or** `cooling` | fixed wall temperature, or a mould with [cooling channels](#cooling) |
 | `wall_regions` | parts of the wall with a temperature of their own, e.g. around a hot runner: a list of regions, each with `wall_C` |
 | `h_wall` | heat transfer between plastic and mould, W/m²/K: one value, or rows `[pressure in MPa, W/m²/K]` |
+| `inserts` | metal parts that are moulded in, see [below](#metal-inserts) |
 | `flow_cm3_s` **or** `fill_time_s` | flow rate: one value, or rows `[filled fraction, cm³/s]`; or the time in which the cavity fills |
 | `pressure_limit_MPa` | above it the machine holds the pressure and the flow falls; the result can be a short shot |
 | `switch_over` | when filling passes to packing: at the first of `filled` (fraction), `pressure_MPa`, `time_s`. Without it, when the cavity is full |
@@ -27,7 +28,7 @@
 
 ## Regions
 
-`{box: [[x, y, z], [x, y, z]]}`, `{centre: [x, y, z], radius: r}` or `{stl: file.stl}`. A gate may also have
+`{box: [[x, y, z], [x, y, z]]}`, `{centre: [x, y, z], radius: r}`, `{cylinder: [[x, y, z], [x, y, z]], radius: r}` (the two ends of its axis) or `{stl: file.stl}`. A gate may also have
 
 - `opens_s`: when its valve opens,
 - `opens_when_reached: true`: the valve opens as soon as melt from another gate arrives (sequential filling without a weld line),
@@ -84,6 +85,21 @@ moldsolve picture results/part.json fill_time_s
 moldsolve picture results/part.json warpage_z_um --view above --exaggerate 50
 moldsolve picture results/part.json solid_after_s --section y=0 --limits 0 20 -o cut.png
 ```
+
+## Metal inserts
+
+```yaml
+inserts:
+  - cylinder: [[12, 0, 0], [12, 0, 6]]      # the two ends of its axis; or box, or stl
+    radius: 2.5
+    hole_radius: 1.2                        # filled by a pin of the mould; leave it out for a solid insert
+    material: brass_cw614n
+    start_C: 30                             # when the injection starts
+```
+
+An insert takes the place of the plastic where the two overlap, so the STL file of the part may have a hollow for it or not. It may stand out of the part; there it touches the mould. `h_mould` is the heat transfer between insert and mould, by default that of the plastic (`h_wall`); nobody has measured it for your insert, so try two values. The material file needs density, `k`, `cp`, `E`, `nu` and `alpha`.
+
+Its temperature is calculated during the whole cycle. After ejection it stays in the part and holds on to the plastic, which causes stress around it. That stress is calculated without the cracks or the creep that relieve it in time. The field `von_mises_MPa` has its peaks at the edges of the insert, and they grow with finer cells: compare variants with the same cells.
 
 ## Material files
 

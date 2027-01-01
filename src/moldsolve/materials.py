@@ -108,7 +108,7 @@ def overview(path) -> dict:
     out = {"material": path.stem if built_in else str(path), "name": doc["name"]}
     table = doc.get("table") or {}
     if "density" in table:                                          # a plastic has p-v-T data instead
-        return out | {"use": "coolant" if "viscosity" in table else "steel"}
+        return out | {"use": "coolant" if "viscosity" in table else "metal"}
     gone = lacking(doc)
     out |= {"use": "plastic", "complete": not gone["warpage"]}
     if gone["warpage"]:
