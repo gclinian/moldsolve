@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
-COMMANDS = ("guide", "inspect", "new", "check", "run", "study", "query", "picture", "compare", "materials", "schema", "mcp")
+COMMANDS = ("guide", "inspect", "new", "check", "run", "study", "optimise", "query", "picture", "compare", "materials", "schema", "mcp")
 INPUT = (ValueError, KeyError, OSError)              # what the program raises for a bad input; CaseError is a ValueError
 
 
@@ -136,6 +136,11 @@ def _parser():
         arg("--vary", action="append", required=True, metavar="ENTRY=[...]", help="values to try, e.g. melt_C=[220,230,240] or pack_MPa=[[[0,40],[8,40]],[[0,60],[8,60]]]; can be repeated"), arg("--full", action="store_true", help="every combination, instead of one entry at a time"),
         sets, cell, arg("--best", metavar="RESULT", help="name the run in which this result is lowest, e.g. warpage_max_um; =-RESULT for the highest"), arg("--require", action="append", metavar="RESULT<=VALUE", help="only runs that meet this can be best, e.g. 'injection_pressure_max_MPa<=80'; can be repeated"),
         arg("--jobs", type=int, help="runs at the same time; by default one per 4 cores, or one on a GPU"), arg("--threads", type=int, help="per run"), arg("--device", help="cpu or cuda:0"), arg("--output", metavar="DIR", help="for the results"), arg("--quiet", action="store_true", help="no progress"))
+    add("optimise", "search the settings for which a result is lowest or highest, with few runs; runs that are there already are used", arg("case"),
+        arg("--between", action="append", required=True, metavar="ENTRY=[LOW,HIGH]", help="range of an entry, e.g. melt_C=[210,240] or pack_pressure_MPa=[20,80]; can be repeated"),
+        arg("--goal", required=True, metavar="RESULT", help="to be lowest, e.g. warpage_max_um; --goal=-RESULT: highest"), arg("--require", action="append", metavar="RESULT<=VALUE", help="what a run must meet, e.g. 'missing_depth_max_um<=20'; can be repeated"),
+        arg("--runs", type=int, help="at most; by default 10, and 6 more for each entry"), sets, cell, arg("--jobs", type=int, help="runs at the same time; by default one per 4 cores, or one on a GPU"), arg("--threads", type=int, help="per run"),
+        arg("--device", help="cpu or cuda:0"), arg("--output", metavar="DIR", help="for the results"), arg("--quiet", action="store_true", help="no progress"))
     add("query", "ask a finished run: which fields there are, a field's range, values at places, along a line, highest values, regions, histories", arg("result", help="the .json file of a run"), arg("field", nargs="?"),
         arg("--at", action="append", type=_point, metavar="X,Y,Z", help="value at a place in mm; can be repeated"), arg("--line", nargs=2, type=_point, metavar=("X,Y,Z", "X,Y,Z"), help="values from one place to another"),
         arg("--points", type=int, help="of --line (21) or --history (40)"), arg("--top", type=int, metavar="N", help="the N highest values, at places apart from each other"), arg("--bottom", type=int, metavar="N", help="the N lowest"),
@@ -182,6 +187,10 @@ def answer(a, log) -> dict | str:
         change = _settings(a.set) | ({} if a.cell is None else {"cell_mm": a.cell})
         return study(a.case, {k: v if isinstance(v, list) else [v] for k, v in _settings(a.vary).items()}, full=a.full, change=change, best=a.best, require=a.require or (), jobs=a.jobs, threads=a.threads, device=a.device, output=a.output,
                      log=(lambda *x: None) if a.quiet else lambda *x: print(*x, file=sys.stderr, flush=True))
+    if a.command == "optimise":
+        from .optimise import optimise
+        return optimise(a.case, _settings(a.between), a.goal, require=a.require or (), runs=a.runs, change=_settings(a.set) | ({} if a.cell is None else {"cell_mm": a.cell}), jobs=a.jobs, threads=a.threads, device=a.device, output=a.output,
+                        log=(lambda *x: None) if a.quiet else lambda *x: print(*x, file=sys.stderr, flush=True))
     if a.command == "query":
         from .query import Result
         r = Result(a.result)

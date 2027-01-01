@@ -16,13 +16,16 @@ STEEL, PART, OUTSIDE = 0, 1, -1     # cell kinds; 2, 3, ... are the coolant circ
 
 
 class Channel(NamedTuple):
-    """Straight round cooling channel along `axis` through the whole mould. centre: the two other coordinates, in axis order."""
+    """Cooling channel. Either straight and round along `axis` through the whole mould, with centre: the two other coordinates, in axis order; or round along the line through the points of `path`, with round corners;
+    or whatever the closed surface `surface` (triangles) encloses. What lies outside of the block does not count."""
 
-    axis: int
-    centre: tuple
-    diameter: float
+    axis: int | None
+    centre: tuple | None
+    diameter: float | None
     h: float            # W/m^2/K, film coefficient
     T: float            # K
+    path: np.ndarray | None = None          # (n, 3), m
+    surface: np.ndarray | None = None       # (n, 3, 3), m
 
 
 @dataclass
@@ -68,6 +71,77 @@ def graded(edges, lo, hi, ratio=1.25, largest=np.inf):
     return np.concatenate([edges[0] - a[::-1], edges, edges[-1] + b])
 
 
+def _round_path(path, radius, x):
+    """Which points x (..., 3) lie less than `radius` from a line through the points of a path."""
+    near = np.zeros(x.shape[:-1], bool)
+    for a, b in zip(path[:-1], path[1:]):
+        d = b - a
+        s = np.clip(((x - a) @ d) / (d @ d), 0, 1)
+        near |= ((x - a - s[..., None] * d) ** 2).sum(-1) < radius**2
+    return near
+
+
+def _free_channel(c: Channel, edges, mid):
+    """Cells of a bent channel, and the area of its true wall inside the block. The wall is covered with points that stand for equal pieces of it; those outside of the block, in its faces or inside the channel do not count."""
+    lo, hi = (np.array([e[i] for e in edges]) for i in (0, -1))
+    tip = 1e-6 * float((hi - lo).max())
+    inner = lambda x: ((x > lo + tip) & (x < hi - tip)).all(-1)
+    if c.path is not None:
+        path, r = np.asarray(c.path, float), 0.5 * c.diameter
+        box = [(mid[a] > path[:, a].min() - r) & (mid[a] < path[:, a].max() + r) for a in range(3)]
+        cells = np.zeros([len(m) for m in mid], bool)
+        if all(b.any() for b in box):
+            cells[np.ix_(*box)] = _round_path(path, r, np.stack(np.meshgrid(*(m[b] for m, b in zip(mid, box)), indexing="ij"), -1))
+        area = 0.0
+        t = (np.arange(72) + 0.5) * 2 * np.pi / 72
+        for a, b in zip(path[:-1], path[1:]):
+            length = float(np.linalg.norm(b - a))
+            d = (b - a) / length
+            u = np.cross(d, np.eye(3)[np.abs(d).argmin()])
+            u /= np.linalg.norm(u)
+            n = max(8, int(40 * length / c.diameter))
+            s = (np.arange(n) + 0.5) / n
+            x = a + s[:, None, None] * (b - a) + r * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * np.cross(d, u))
+            area += np.pi * c.diameter * length * (inner(x) & ~_round_path(path, r * (1 - 1e-9), x)).mean()
+        return cells, area                                          # the small round pieces outside of a corner are left out
+    t = np.asarray(c.surface, float)
+    low, high = t.min((0, 1)), t.max((0, 1))
+    pick = [np.flatnonzero((m > low[a]) & (m < high[a])) for a, m in enumerate(mid)]
+    cells = np.zeros([len(m) for m in mid], bool)
+    if all(len(p) for p in pick):
+        from .shape import winding
+        cells[np.ix_(*pick)] = winding(t, *(mid[a][p] for a, p in enumerate(pick))) > 0
+    size = 0.5 * np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    whole = inner(t).all(1)
+    area = float(size[whole].sum())
+    for x in t[~whole & (t.max(1) > lo + tip).all(1) & (t.min(1) < hi - tip).all(1)]:             # these reach out of the block
+        for a in range(3):
+            for sign, end in ((1, lo[a] + tip), (-1, tip - hi[a])):
+                d = sign * x[:, a] - end                                                    # cut off what has d < 0
+                out = []
+                for p, q, dp, dq in zip(x, np.roll(x, -1, 0), d, np.roll(d, -1)):
+                    out += [p] if dp >= 0 else []
+                    out += [p + (q - p) * dp / (dp - dq)] if dp * dq < 0 else []
+                x = np.array(out).reshape(-1, 3)
+                if len(x) < 3:
+                    break
+            if len(x) < 3:
+                break
+        else:
+            area += 0.5 * float(np.linalg.norm(np.cross(x[1:-1] - x[0], x[2:] - x[0]).sum(0)))
+    return cells, area
+
+
+def _stairs(cells, edges):
+    """Area between the cells and others of the block."""
+    d, total = [np.diff(e) for e in edges], 0.0
+    for ax in range(3):
+        a, b = (i for i in range(3) if i != ax)
+        face = np.moveaxis(np.diff(cells.astype(np.int8), axis=ax) != 0, ax, 0).sum(0)
+        total += float((face * d[a][:, None] * d[b][None, :]).sum())
+    return total
+
+
 def build(part, g: Spacing, origin, box, channels=(), *, k, rhocp, h_air=0.0, T_air=300.0, ratio=1.25, largest=np.inf) -> Mould:
     """part: bool cavity (with runner) on the grid g, whose first corner lies at `origin`. box: (x0, x1, y0, y1, z0, z1) of the mould block.
     On a symmetry plane of g the block must end at the plane. h_air: one value, or one per outer face."""
@@ -87,6 +161,15 @@ def build(part, g: Spacing, origin, box, channels=(), *, k, rhocp, h_air=0.0, T_
     mid = [0.5 * (e[1:] + e[:-1]) for e in edges]
     film = []
     for i, c in enumerate(channels):
+        if c.axis is None:
+            where, area = _free_channel(c, edges, mid)
+            if not where.any():
+                raise ValueError(f"channel {i} contains no cell centre: it lies outside of the mould, or needs smaller cells (`largest`)")
+            if (kind[where] != STEEL).any():
+                raise ValueError(f"channel {i} runs into the cavity or another channel")
+            kind[where] = 2 + i
+            film.append(c.h * area / _stairs(where, edges))
+            continue
         a, b = [ax for ax in range(3) if ax != c.axis]
         A, B = np.meshgrid(mid[a], mid[b], indexing="ij")
         inside = np.hypot(A - c.centre[0], B - c.centre[1]) < 0.5 * c.diameter

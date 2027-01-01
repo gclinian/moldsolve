@@ -13,9 +13,10 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 - **Semi-crystalline plastics**: crystallisation kinetics (Schneider, Nakamura) with their heat, volume and effect on the viscosity.
 - **Short fibres**: orientation during filling, and with it stiffness, shrinkage and warpage in each direction.
 - **Metal inserts**: their temperature during the cycle, the flow around them, and the stress and warpage because they do not shrink with the plastic.
-- **Mould**: steady cycle with cooling channels, film coefficient from the flow rate.
+- **Mould**: steady cycle with cooling channels, straight, bent or of any shape (conformal), film coefficient from the flow rate.
 - **Warpage and residual stress**: viscoelastic solidification, or elastic where no relaxation data exist.
 - **Results**: one HTML page with the part in 3-D, the filling as an animation, curves and numbers; files for ParaView; a JSON summary.
+- **Studies and optimisation**: many variants at once, which setting changes what, and the settings for which a result is best under given limits, found with few runs.
 - **For scripts and AI agents**: every command answers in JSON, checks its input before it calculates, and answers questions about a result; also as an [MCP server](#for-ai-agents).
 
 **Fast**: a whole cycle with 300,000 cells takes 22 s on an RTX 4090 and 2.8 minutes on eight CPU cores ([Speed](docs/performance.md)).
@@ -37,7 +38,7 @@ Not yet. It covers the steps above for parts of plastic, also with short fibres 
 
 Nothing was fitted to these measurements, but they were not blind predictions either; [the comparison](docs/validation.md) lists what was chosen after seeing the data.
 
-**Missing**: two-component parts, runner networks, venting, curved cooling channels, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
+**Missing**: two-component parts, runner networks, venting, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
 
 ## Install
 

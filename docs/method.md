@@ -4,7 +4,7 @@ One regular grid of box-shaped cells covers the part. A cell belongs to the part
 
 | Step | Model | Module |
 |---|---|---|
-| Mould | transient heat conduction in the steel over repeated cycles; straight cooling channels with a film coefficient from the flow rate (Gnielinski) | `mould.py`, `core/mould.py` |
+| Mould | transient heat conduction in the steel over repeated cycles; cooling channels, straight, bent or of any shape, with a film coefficient from the flow rate (Gnielinski) | `mould.py`, `core/mould.py` |
 | Filling | three-dimensional creeping flow, volume-of-fluid front, energy equation with viscous heating; shear-thinning melt | `core/fill.py`, `core/stokes.py` |
 | Crystallisation | Schneider's equations or Nakamura's rule, coupled with temperature, volume and viscosity | `crystal.py`, `core/crystal.py` |
 | Packing and cooling | compressible creeping flow with the two-domain Tait equation; Maxwell modes carry the stress of the solidifying plastic | `core/pack.py`, `viscoelastic.py` |
@@ -78,4 +78,4 @@ The part is freed from the mould and cooled to room temperature in one linear-el
 
 ## What is not modelled
 
-The effect of fibres on the flow and on heat conduction, long fibres, two-component parts, runners as one-dimensional networks (a runner can be part of the STL), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. Cooling channels are straight and parallel to an axis. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.
+The effect of fibres on the flow and on heat conduction, long fibres, two-component parts, runners as one-dimensional networks (a runner can be part of the STL), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. The coolant does not warm up along its channel, and bends do not change its film coefficient. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.

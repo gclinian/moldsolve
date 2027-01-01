@@ -66,7 +66,7 @@ def fingerprint(c: dict) -> str:
         v = "?"
     plain = lambda x: {k: plain(y) for k, y in x.items()} if isinstance(x, dict) else [plain(y) for y in x] if isinstance(x, (list, tuple)) else int(x) if isinstance(x, float) and x.is_integer() else x      # 220.0 is 220
     h = hashlib.sha256(json.dumps([v, {k: plain(x) for k, x in c["given"].items() if k not in ("name", "output") and x is not None}], sort_keys=True, default=str).encode())
-    for f in [*c["stl"], *(r["stl"] for k in ("gates", "cut_off", "wall_regions", "inserts") for r in c[k] if r.get("stl")), *(r["material"] for r in c["inserts"]), c["material"], *((c["cooling"] or {}).get(k) for k in ("steel", "coolant"))]:
+    for f in [*c["stl"], *(r["stl"] for k in ("gates", "cut_off", "wall_regions", "inserts") for r in c[k] if r.get("stl")), *(r["material"] for r in c["inserts"]), c["material"], *((c["cooling"] or {}).get(k) for k in ("steel", "coolant")), *(x["stl"] for x in (c["cooling"] or {}).get("channels", ()) if x["stl"])]:
         if f:
             h.update(hashlib.sha256(Path(f).read_bytes()).digest())
     return h.hexdigest()[:16]
@@ -91,7 +91,7 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
     say = lambda at, text: found.append({"at": at, "problem": text})
     has = lambda k: given.get(k) is not None
     c = completed(given, CASE)
-    for a, b, more in (("gate", "gates", ""), ("wall_C", "cooling", ": a wall at a fixed temperature, or a mould with channels"), ("flow_cm3_s", "fill_time_s", "")):
+    for a, b, more in (("gate", "gates", ""), ("wall_C", "cooling", ": a wall at a fixed temperature, or a mould with channels"), ("flow_cm3_s", "fill_time_s", ""), ("pack_MPa", "pack_pressure_MPa", " with pack_time_s")):
         if sound(a, b) and has(a) == has(b):
             say("", f"give either {a} or {b}{more}; {'both are' if has(a) else 'neither is'} given")
     each = lambda k: c[k] if isinstance(c[k], list) else [c[k]] if c[k] else []
@@ -132,6 +132,13 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
     x = rows("h_wall")
     if x is not None and ((np.diff(x[:, 0]) <= 0).any() or (x[:, 1] <= 0).any()):
         say("h_wall", "h_wall is either one value in W/m2K or rows [MPa, W/m2K] in order of the pressure")
+    if has("pack_pressure_MPa") != has("pack_time_s") and not has("pack_MPa"):
+        say("pack_time_s" if has("pack_pressure_MPa") else "pack_pressure_MPa", "missing: pack_pressure_MPa and pack_time_s go together")
+    elif has("pack_time_s") and has("pack_MPa"):
+        say("pack_time_s", "is only for pack_pressure_MPa; pack_MPa has its own times") if not has("pack_pressure_MPa") else None
+    elif has("pack_time_s") and sound("pack_pressure_MPa", "pack_time_s"):
+        P, t = c["pack_pressure_MPa"], c["pack_time_s"]
+        c["pack_MPa"] = [[0.0, P], [t, P], [t + 0.1, 0.0]]
     x = rows("pack_MPa")
     if x is not None and ((np.diff(x[:, 0]) < 0).any() or x[0, 0] != 0):
         say("pack_MPa", "needs rows [seconds after filling, MPa] in order of time, starting at 0")
@@ -156,6 +163,13 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
         q = c["cooling"] = completed(c["cooling"], CASE["properties"]["cooling"])
         q["channels"] = [completed(x, CHANNEL) for x in q["channels"]]
         for i, x in enumerate(q["channels"]):
+            kind = {k for k in ("along", "at_mm", "path_mm", "stl") if x[k] is not None}
+            if kind not in ({"along", "at_mm"}, {"path_mm"}, {"stl"}):
+                say(f"cooling.channels[{i}]", "give either `along` and `at_mm` (straight), or `path_mm` (with bends), or `stl`")
+            elif x["diameter_mm"] is None and (kind != {"stl"} or x["flow_l_min"]):
+                say(f"cooling.channels[{i}].diameter_mm", "missing: mm")
+            if x["stl"]:
+                x["stl"] = file(f"cooling.channels[{i}].stl", x["stl"])
             if (x["flow_l_min"] is None) == (x["h_film"] is None) or (x["flow_l_min"] and not q["coolant"]):
                 say(f"cooling.channels[{i}]", "give either flow_l_min (and `coolant`, its material file) or h_film")
         for k, use in (("steel", "metal"), ("coolant", "coolant")):
@@ -325,11 +339,18 @@ def tool(c: dict, v: shape.Voxels, eos):
     steel, water = load_yaml(q["steel"]), load_yaml(q["coolant"]) if q["coolant"] else None
     channels = []
     for x in q["channels"]:
-        T, d = x["coolant_C"] + C0, x["diameter_mm"] * 1e-3
+        T, d = x["coolant_C"] + C0, x["diameter_mm"] and x["diameter_mm"] * 1e-3
         h = x["h_film"] or pipe_film(x["flow_l_min"] / 6e4, d, k=table_value(water, "k", T), nu=table_value(water, "viscosity", T) / table_value(water, "density", T), Pr=table_value(water, "Pr", T))
-        for at in np.atleast_2d(np.array(x["at_mm"], float)) * 1e-3:
+        if x["path_mm"]:
+            path = np.array(x["path_mm"], float) * 1e-3
+            if (np.linalg.norm(np.diff(path, axis=0), axis=1) == 0).any():
+                raise CaseError([{"at": "cooling.channels", "problem": "two points of `path_mm` that follow each other are the same"}])
+            channels.append(Channel(None, None, d, float(h), T, path=path))
+        elif x["stl"]:
+            channels.append(Channel(None, None, d, float(h), T, surface=shape.read_surface(x["stl"], c["stl_unit_mm"] * 1e-3)))
+        for at in np.atleast_2d(np.array(x["at_mm"], float)) * 1e-3 if x["along"] else ():
             channels.append(Channel("xyz".index(x["along"]), tuple(float(a) for a in at), d, float(h), T))
-        if q["largest_cell_mm"] > x["diameter_mm"] / 4:
+        if d and q["largest_cell_mm"] > x["diameter_mm"] / 4:
             remarks.append(f"the mould cells may be as large as {q['largest_cell_mm']:g} mm, more than a quarter of the channel diameter of {x['diameter_mm']:g} mm: the wall temperature is less certain")
     T_cool = float(np.mean([x.T for x in channels]))
     if not max(x.T for x in channels) < eos.b5:

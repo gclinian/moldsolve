@@ -21,6 +21,7 @@
 | `pressure_limit_MPa` | above it the machine holds the pressure and the flow falls; the result can be a short shot |
 | `switch_over` | when filling passes to packing: at the first of `filled` (fraction), `pressure_MPa`, `time_s`. Without it, when the cavity is full |
 | `pack_MPa` | rows `[seconds after switch-over, pressure at the gate]` |
+| `pack_pressure_MPa` and `pack_time_s` | instead of `pack_MPa`: a constant pressure for that time after switch-over, then none |
 | `eject_s` | ejection, seconds after the start of injection. Not known: set it long, `last_to_solidify` in the results then gives the cooling time |
 | `mould_compliance_um_per_MPa` | how much the mould opens under pressure (0 = rigid). Without it the mould is rigid too, and a remark says so |
 | `numerics` | `dt_max` (s), `ramp_s` (time to reach the packing pressure), `eta_max`, `eta_solid` (only for materials without any data for the solid), `elastic` (`warp`, or `jax-fem` for comparison) |
@@ -36,7 +37,15 @@
 
 ## Cooling
 
-`block_mm` (corners of the mould), `steel` and `coolant` (material files, e.g. `steel_stavax` and `water`), `channels` (each `along`, `at_mm`, `diameter_mm`, `coolant_C`, and `flow_l_min` or `h_film`), `open_s` (from ejection to the next injection), `h_air`, `air_C`, `largest_cell_mm`. The temperature of the mould is calculated over repeated cycles until it repeats itself.
+`block_mm` (corners of the mould), `steel` and `coolant` (material files, e.g. `steel_stavax` and `water`), `channels` (see below), `open_s` (from ejection to the next injection), `h_air`, `air_C`, `largest_cell_mm`. The temperature of the mould is calculated over repeated cycles until it repeats itself.
+
+A channel has `coolant_C`, `flow_l_min` or `h_film`, and one of
+
+- `along: y`, `at_mm: [[6, -14], [30, -14]]`, `diameter_mm`: straight through the whole mould, one or several;
+- `path_mm: [[-40, 10, -12], [60, 10, -12], [60, 30, -12], [-40, 30, -12]]`, `diameter_mm`: round, along a line with bends. Let it end in or beyond the faces of the mould;
+- `stl: channel.stl`: any closed surface, STL or STEP, for channels that follow the shape of the part. `diameter_mm` is then only needed for `flow_l_min`.
+
+The film coefficient is that of a straight pipe, and the coolant has the same temperature all along the channel.
 
 ## Options
 

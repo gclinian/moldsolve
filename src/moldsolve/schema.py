@@ -50,10 +50,12 @@ INSERT = _object("metal part that lies in the mould and is moulded in: box, cyli
     "h_mould": _number("heat transfer between it and the mould, W/m2K; by default that of the plastic, h_wall", exclusiveMinimum=0),
 })
 CUT = _object("region removed before the part warps, usually the gate", REGION)
-CHANNEL = _object("straight cooling channel(s) through the whole mould; give flow_l_min or h_film", {
-    "along": {"enum": ["x", "y", "z"], "description": "axis of the channel", "default": REQUIRED},
-    "at_mm": {"type": "array", "minItems": 1, "description": "the two other coordinates of its centre, one pair or a list of pairs", "default": REQUIRED},
-    "diameter_mm": _number("mm", REQUIRED, exclusiveMinimum=0),
+CHANNEL = _object("cooling channel(s): straight through the whole mould (along, at_mm), along a line with bends (path_mm), or any closed surface (stl); give flow_l_min or h_film", {
+    "along": {"enum": ["x", "y", "z"], "description": "axis of straight channels", "default": None},
+    "at_mm": {"type": "array", "minItems": 1, "description": "the two other coordinates of the centre of a straight channel, one pair or a list of pairs", "default": None},
+    "path_mm": {"type": "array", "items": POINT, "minItems": 2, "description": "points [x, y, z] that the middle of a channel with bends goes through. Let it end in or beyond the faces of the mould", "default": None},
+    "stl": {"type": "string", "description": "closed surface of a channel, STL or STEP, in the unit of the part (stl_unit_mm)", "default": None},
+    "diameter_mm": _number("mm; with stl only needed for flow_l_min", exclusiveMinimum=0),
     "coolant_C": _number("temperature of the coolant", REQUIRED),
     "flow_l_min": _number("flow per channel, litres per minute; needs the coolant's material file", exclusiveMinimum=0),
     "h_film": _number("heat transfer to the coolant, W/m2K, instead of flow_l_min", exclusiveMinimum=0),
@@ -92,7 +94,9 @@ CASE = _object("One injection-moulding run. Lengths in mm, temperatures in C, pr
     "pressure_limit_MPa": _number("limit of the machine; above it the flow falls, which can end in a short shot", exclusiveMinimum=0),
     "switch_over": _object("from filling to packing at the first of these; without it, when the cavity is full", {
         "filled": _number("filled fraction", exclusiveMinimum=0, maximum=1), "pressure_MPa": _number("pressure at the gate", exclusiveMinimum=0), "time_s": _number("s", exclusiveMinimum=0)}),
-    "pack_MPa": _rows("seconds after switch-over", "pressure at the gate, MPa", default=REQUIRED),
+    "pack_MPa": _rows("seconds after switch-over", "pressure at the gate, MPa", default=None),
+    "pack_pressure_MPa": _number("instead of pack_MPa: constant packing pressure at the gate", minimum=0),
+    "pack_time_s": _number("with pack_pressure_MPa: how long it lasts after switch-over; then the pressure is released", exclusiveMinimum=0),
     "eject_s": _number("ejection, seconds after the start of injection. To find the cooling time, set it long and read last_to_solidify in the results", REQUIRED, exclusiveMinimum=0),
     "mould_compliance_um_per_MPa": _number("how far the mould opens under pressure; 0 = rigid, which is also taken if nothing is given", 0.0, minimum=0),
     "numerics": _object("leave it out unless you know why", {
@@ -159,7 +163,7 @@ def json_schema() -> dict:
             return {k: clean(v) for k, v in x.items() if v is not REQUIRED and not (k == "default" and v is None)}
         return [clean(v) for v in x] if isinstance(x, list) else x
     either = lambda a, b: {"oneOf": [{"required": [a]}, {"required": [b]}]}
-    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "MoldSolve case", **clean(CASE), "allOf": [either("gate", "gates"), either("wall_C", "cooling"), either("flow_cm3_s", "fill_time_s")]}
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "MoldSolve case", **clean(CASE), "allOf": [either("gate", "gates"), either("wall_C", "cooling"), either("flow_cm3_s", "fill_time_s"), either("pack_MPa", "pack_pressure_MPa")], "dependentRequired": {"pack_pressure_MPa": ["pack_time_s"], "pack_time_s": ["pack_pressure_MPa"]}}
 
 
 KIND = {"number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool), "string": lambda x: isinstance(x, str), "array": lambda x: isinstance(x, (list, tuple)), "object": lambda x: isinstance(x, dict),

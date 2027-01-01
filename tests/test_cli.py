@@ -74,7 +74,7 @@ def test_all_problems_at_once(part, capfd):
 
 
 @pytest.mark.parametrize("change, at, word", [
-    (["material=abs"], "material", "abs_novodur_p2x"), (["material=pc"], "material", "viscosity"), (["material=water"], "material", "coolant"), (["melt_C=80"], "melt_C", "100 C"), (["wall_C=120"], "wall_C", "100 C"),
+    (["material=abs"], "material", "abs_novodur_p2x"), (["material=pc"], "material", "viscosity"), (["material=water"], "material", "coolant"), (["melt_C=80"], "melt_C", "100 C"), (["wall_C=120"], "wall_C", "100 C"), (["pack_pressure_MPa=40"], "", "both are given"), (["pack_MPa=null", "pack_pressure_MPa=40"], "pack_time_s", "go together"),
     (["stl=no.stl"], "stl", "no.stl"), (["gate.box=[[1,0,0],[0,1,1]]"], "gate.box", "lower"), (["gate.box=[[50,0,0],[60,1,1]]"], "gate", "from [-4, 0, 0] to [24, 4, 2] mm"), (["eject_s=0.2"], "eject_s", "later"),
     (["fill_time_s=null"], "", "neither"), (["flow_cm3_s=3"], "", "both"), (["gate.radius=3"], "gate", "either"), (["gates[0].box=1"], "gates[0].box", "cannot be set")])
 def test_what_is_wrong_and_where(part, result, capfd, change, at, word):
@@ -121,7 +121,7 @@ def test_draft_can_be_filled_in_and_checked(part, capfd):
     assert code == 0 and s["to_fill_in"] == ["gate", "melt_C", "wall_C", "h_wall", "fill_time_s", "pack_MPa", "eject_s"]
     assert ask(capfd, "new", part / "plate.stl", "-o", path)[0] == 2                            # does not overwrite
     code, said = ask(capfd, "check", path)
-    assert code == 2 and {p["at"] for p in said["problems"]} == {"", "melt_C", "h_wall", "pack_MPa", "eject_s"}
+    assert code == 2 and {p["at"] for p in said["problems"]} == {"", "melt_C", "h_wall", "eject_s"} and any("give either pack_MPa or pack_pressure_MPa" in p["problem"] for p in said["problems"])
     text = path.read_text()
     region = re.search(r"#   x_min.*?(\{box.*\})", text).group(1)
     text = re.sub(r"(?m)^gate: null", f"gate: {region}", text)
@@ -231,7 +231,7 @@ def test_schema_describes_every_entry(capfd):
             walk(v.get("items", {}), f"{at}.{k}")
     s = ask(capfd, "schema")[1]
     walk(s)
-    assert s["required"] == ["stl", "cell_mm", "material", "melt_C", "h_wall", "pack_MPa", "eject_s"] and s["properties"]["room_C"]["default"] == 23.0
+    assert s["required"] == ["stl", "cell_mm", "material", "melt_C", "h_wall", "eject_s"] and {"oneOf": [{"required": ["pack_MPa"]}, {"required": ["pack_pressure_MPa"]}]} in s["allOf"] and s["properties"]["room_C"]["default"] == 23.0
 
 
 def test_wrong_words_are_answered_in_json_too(capfd):
@@ -348,7 +348,7 @@ def test_guide_names_only_what_exists(capfd):
     assert used <= set(COMMANDS)
     options = {o for p in _parser()._subparsers._group_actions[0].choices.values() for a in p._actions for o in a.option_strings}
     assert set(re.findall(r"(?<![\w-])--[a-z]+(?:-[a-z]+)*", text)) <= options
-    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "thickest_places", "slowest_places", "gate_solid_after_at_least_s", "processed", "ps_678e"}
+    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "thickest_places", "slowest_places", "around_the_best", "gate_solid_after_at_least_s", "processed", "ps_678e"}
     for word in re.findall(r"`([a-z]+(?:_\w+)+)`", text):
         assert word in known, word
 
@@ -362,7 +362,7 @@ def test_tools_for_agents(part, result):
     async def work():
         async with Client(StdioServerParameters(command=sys.executable, args=["-m", "moldsolve", "mcp"], env=dict(os.environ))) as c:
             tools = {t.name: t for t in (await c.list_tools()).tools}
-            assert {"guide", "inspect_part", "new_case", "check_case", "start_run", "start_study", "run_status", "query_result", "show_result", "compare_results"} <= set(tools) and all(t.description for t in tools.values())
+            assert {"guide", "inspect_part", "new_case", "check_case", "start_run", "start_study", "start_optimisation", "run_status", "query_result", "show_result", "compare_results"} <= set(tools) and all(t.description for t in tools.values())
 
             async def call(tool, **k):
                 return json.loads((await c.call_tool(tool, k)).content[0].text)
@@ -411,3 +411,19 @@ def test_metal_insert(part, result, capfd, tmp_path):
     for change, word in (({"material": "ps_678e"}, "not of a metal"), ({"cylinder": [[12, 1, 0], [12, 1, 3]]}, "not symmetric"), ({"cylinder": [[12, 0, 9], [12, 0, 12]]}, "does not touch"), ({"hole_radius": 3}, "smaller than the cylinder"), ({"material": "water"}, "not of a metal")):
         code, no = ask(capfd, "check", path, "--set", "inserts=" + json.dumps([bush | change]))
         assert code == 2 and word in no["problems"][0]["problem"] and no["problems"][0]["at"].startswith("inserts[0]"), no
+
+
+def test_cooling_channels_with_bends(part, result, capfd):
+    """The plate in a mould with a U-shaped channel below it and another one from an STL file above; a channel is refused if it is not given in one of the three ways."""
+    from moldsolve.shape import revolve
+    write_stl(part / "above.stl", (revolve([(0, -20 * mm), (2 * mm, -20 * mm), (2 * mm, 20 * mm), (0, 20 * mm)], 48)[..., [0, 2, 1]] * [1, -1, 1])[:, ::-1] * [1, -1, 1] + [12 * mm, 0, 10 * mm])
+    u = {"path_mm": [[-20, 3, -8], [20, 3, -8], [20, 9, -8], [-20, 9, -8]], "diameter_mm": 4, "coolant_C": 40, "h_film": 1e4}
+    cooling = {"block_mm": [[-12, 0, -16], [32, 14, 18]], "steel": "steel_stavax", "open_s": 4, "largest_cell_mm": 1, "channels": [u, {"stl": "above.stl", "coolant_C": 40, "h_film": 1e4}]}
+    path = part / "bends.yaml"
+    path.write_text(yaml.safe_dump({k: v for k, v in yaml.safe_load((part / "plate.yaml").read_text()).items() if k != "wall_C"} | {"cooling": cooling}))
+    _, s = ask(capfd, "run", path, "--quiet")
+    assert s["mould"]["heat_out_J"] == pytest.approx(s["mould"]["heat_per_cycle_J"], rel=0.03) and 40 < s["mould"]["surface_at_ejection_C"]["mean"] < 55 and s["status"] == "ok"
+    for change, word in (({"along": "x"}, "give either `along`"), ({"diameter_mm": None}, "missing"), ({"path_mm": [[0, 3, 1], [20, 3, 1]]}, "runs into the cavity")):
+        path.write_text(yaml.safe_dump(yaml.safe_load(path.read_text()) | {"cooling": cooling | {"channels": [u | change]}}))
+        code, no = ask(capfd, "check", path)
+        assert code == 2 and word in no["problems"][0]["problem"], no

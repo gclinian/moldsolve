@@ -54,7 +54,7 @@ def build():
     from mcp.server.mcpserver import Image, MCPServer
 
     from .cli import answer  # noqa: F401  the commands must import
-    server = MCPServer("moldsolve", instructions="Injection-moulding simulation: filling, packing, mould temperature, warpage, residual stress. Read `guide` first. Usual order: inspect_part, new_case, check_case, start_run or start_study, run_status, "
+    server = MCPServer("moldsolve", instructions="Injection-moulding simulation: filling, packing, mould temperature, warpage, residual stress. Read `guide` first. Usual order: inspect_part, new_case, check_case, start_run or start_study or start_optimisation, run_status, "
                        "query_result, show_result, compare_results. Paths are those of the machine on which this server runs; better give them in full. Lengths mm, temperatures C, pressures MPa.")
     tool = server.tool(structured_output=False)
 
@@ -111,6 +111,16 @@ def build():
         args = [x for k, v in vary.items() for x in ("--vary", f"{k}={json.dumps(v)}")] + ["--full"] * full + _sets(change) + ([f"--best={best}"] if best else []) + [f"--require={r}" for r in require or []]
         n = len(variants({k: v if isinstance(v, list) else [v] for k, v in vary.items()}, full))
         return {"ok": True, "run": _start(case, "study", case, *args, *_options(jobs=jobs, device=device, output=output)), "runs": n, "about_s_for_one_run_alone": known["about_s"], "remarks": known["remarks"]}
+
+    @tool
+    def start_optimisation(case: str, between: dict[str, list[float]], goal: str, require: list[str] | None = None, runs: int | None = None, change: dict[str, Any] | None = None, jobs: int | None = None, device: str | None = None, output: str | None = None) -> dict[str, Any]:
+        """Search the settings for which a result is lowest, with few runs, in the background; run_status then gives the best run, and how far each entry may move from it. between: {"melt_C": [210, 240], "pack_pressure_MPa": [20, 80]}.
+        goal: e.g. "warpage_max_um" ("-name": highest). require: what a run must meet, e.g. ["missing_depth_max_um<=20"]. runs: at most; by default 10, and 6 more for each entry. change: for all runs. Use few cells, then run the best settings with more."""
+        known = _ask("check", case, *_sets(change))
+        if not known["ok"]:
+            return known
+        args = [f"--between={k}={json.dumps(v)}" for k, v in between.items()] + _sets(change) + [f"--goal={goal}"] + [f"--require={r}" for r in require or []]
+        return {"ok": True, "run": _start(case, "optimise", case, *args, *_options(runs=runs, jobs=jobs, device=device, output=output)), "runs": runs or 10 + 6 * len(between), "about_s_for_one_run_alone": known["about_s"], "remarks": known["remarks"]}
 
     @tool
     def run_status(run: str, wait_s: float = 20.0) -> dict[str, Any]:

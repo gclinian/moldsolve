@@ -18,6 +18,7 @@ moldsolve picture results/part.json warpage_um       # a PNG file of it; --secti
 moldsolve run part.yaml --set melt_C=230 --json                 # a variant: results/part_melt230.json
 moldsolve compare results/part.json results/part_melt230.json --json
 moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --json        # many variants, and which entry changes what
+moldsolve optimise part.yaml --between pack_pressure_MPa=[20,80] --between melt_C=[215,240] --goal warpage_max_um --require 'missing_depth_max_um<=30' --json
 ```
 
 1. **inspect.** Is the size right? A STEP file says its unit (reading it needs `pip install "gmsh>=4.15,<5"`). STL files have none: if the part is 2.4 "mm" long it was probably drawn in inches (`--unit 25.4`). Look at `outer_faces`: the gate usually ends on one of the smallest. `thickest_places` decide how long the part must cool, not its walls.
@@ -27,7 +28,7 @@ moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --json  
 5. Trust a number only if it hardly changes from the coarse to the fine grid: `compare` shows it.
 6. **query** instead of reading the big files. If you can look at images, `picture` shows at a glance where something is. The `.html` page is for people: give them its path.
 
-A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`. `study` does that by itself, does not repeat runs that are there already, and with `--best warpage_max_um --require 'injection_pressure_max_MPa<=80'` names the best one; do it with few cells, then run the best settings with more.
+A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`. `study` does that by itself, does not repeat runs that are there already, and with `--best warpage_max_um --require 'injection_pressure_max_MPa<=80'` names the best one. `optimise` chooses the values itself within the ranges that you give: take ranges from the data sheet of the plastic and the limits of the machine, look at `around_the_best` (how far each entry may move) and at `notes`. Do both with few cells, then run the best settings with more.
 
 ### If nobody knows the packing time or the cooling time
 
@@ -66,6 +67,7 @@ eject_s: 25                                 # from the start of injection
 ```
 
 - `symmetry_mm: {y: 0}` halves the cells. Part, gate and cooling must all be symmetric about that plane.
+- `pack_pressure_MPa: 40` and `pack_time_s: 8` can take the place of `pack_MPa`; they are easier to vary.
 - Metal parts that are moulded in: `inserts: [{cylinder: [[12, 0, 0], [12, 0, 6]], radius: 2.5, hole_radius: 1.2, material: brass_cw614n, start_C: 30}]`. Ask for their material and temperature too.
 - `--set` changes any entry: `--set pack_MPa="[[0, 60], [8, 60], [8.1, 0]]"`, `--set switch_over.filled=0.98`, `--set gates[1].opens_s=0.4`. `null` takes an entry out: `--set fill_time_s=null --set flow_cm3_s=12`.
 - The results of a variant get their own name, so they do not overwrite the first ones. `--name` chooses it.
@@ -92,7 +94,7 @@ eject_s: 25                                 # from the start of injection
 
 Compared with four published experiments on plates: cavity pressure within 1 to 5 MPa rms at peaks of 40 to 60 MPa; shrinkage within 0.12 to 0.16 percentage points rms; residual stress has the right shape but is 1.4 to 2.4 times too high. **Warpage of a real part has never been compared with a measurement**: use it to rank variants, not as a tolerance. Say this when you report such numbers.
 
-With fibres, shrinkage and warpage were not compared with any measurement. The same is true of metal inserts. Not modelled: back pressure of trapped air, jetting, curved cooling channels, deformation of cores.
+With fibres, shrinkage and warpage were not compared with any measurement. The same is true of metal inserts. Not modelled: back pressure of trapped air, jetting, deformation of cores.
 
 ## When something goes wrong
 

@@ -133,3 +133,38 @@ def test_pipe_film_and_grid():
     e = graded(np.arange(5) * 0.1, -2.0, 3.0, ratio=1.2)
     d = np.diff(e)
     assert e[0] == pytest.approx(-2.0) and e[-1] == pytest.approx(3.0) and (d > 0).all() and max(d[1:] / d[:-1]) < 1.21
+
+
+def block_with(channel, d=0.5e-3):
+    """A cavity 12 x 12 x 2 mm in a block 24 x 24 x 20 mm of cells of at most d."""
+    return build(np.ones((24, 24, 4), bool), Spacing(0.5e-3, 0.5e-3, 0.5e-3, (False,) * 6), (6e-3, 6e-3, 14e-3), (0, 24e-3, 0, 24e-3, 0, 20e-3), [channel], largest=d, h_air=10.0, **STEEL)
+
+
+def test_the_same_channel_in_three_ways():
+    """Straight through the block along x, along a path, and as a closed surface that stands out of the block: the same cells, and the same wall after the correction for the staircase."""
+    from moldsolve.shape import revolve
+    D, y, z = 6e-3, 12e-3, 6e-3
+    tube = revolve([(0, -5e-3), (D / 2, -5e-3), (D / 2, 30e-3), (0, 30e-3)], 180)[..., [2, 0, 1]] + [0, y, z]
+    straight = block_with(Channel(0, (y, z), D, 1e4, 300.0))
+    path = block_with(Channel(None, None, D, 1e4, 300.0, path=np.array([[-5e-3, y, z], [10e-3, y, z], [30e-3, y, z]])))
+    surface = block_with(Channel(None, None, None, 1e4, 300.0, surface=tube))
+    assert (path.kind == straight.kind).all() and ((surface.kind == 2) != (straight.kind == 2)).sum() <= 0.03 * (straight.kind == 2).sum()
+    assert path.film[0] == pytest.approx(straight.film[0], rel=2e-3) and surface.film[0] == pytest.approx(straight.film[0], rel=0.02)
+
+
+def test_channel_with_bends(device):
+    """A U below the cavity. Its wall has the area of its three pieces (less where they run into each other), and it takes up what a hot part gives off."""
+    D, path = 4e-3, 1e-3 * np.array([[-1, 6, 7], [18, 6, 7], [18, 18, 7], [-1, 18, 7]])
+    m = block_with(Channel(None, None, D, 2e4, 300.0, path=path))
+    from moldsolve.mould import _free_channel, _stairs
+    cells = m.kind == 2
+    _, area = _free_channel(m.channels[0], m.edges, [0.5 * (e[1:] + e[:-1]) for e in m.edges])
+    length = 18 + 12 + 18                                           # mm in the block; each corner takes away D/2 from both pieces on its inner side and nothing on the outer one
+    assert 0.85 * math.pi * D * length * 1e-3 < area < math.pi * D * length * 1e-3 and m.film[0] == pytest.approx(2e4 * area / _stairs(cells, m.edges))
+    size = cells.sum() * 0.125e-9 if np.allclose(np.diff(m.edges[0]), 0.5e-3) else (cells * m.volume).sum()
+    assert size == pytest.approx(math.pi / 4 * D**2 * length * 1e-3, rel=0.06)
+    y = warp_mould.run_cycles(m, T_part=500.0, k_part=0.2, rhocp_part=2e6, h_contact=3000.0, t_closed=10.0, t_open=3.0, device=device)
+    assert y.heat_out == pytest.approx(y.heat_in, rel=0.02)
+    for wrong, word in ((np.array([[0, 12, 15], [24, 12, 15]]), "runs into the cavity"), (np.array([[0, 50, 5], [24, 50, 5]]), "no cell centre")):
+        with pytest.raises(ValueError, match=word):
+            block_with(Channel(None, None, D, 1e4, 300.0, path=1e-3 * wrong))

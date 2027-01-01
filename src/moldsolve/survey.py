@@ -228,12 +228,12 @@ def draft(stl, unit_mm: float = 1.0, entries: dict | None = None, where=None) ->
               ("material", None, "`moldsolve materials` lists those that come with the program; or your own file"),
               ("melt_C", None, ""), ("wall_C", None, "temperature of the mould surface; or `cooling` with channels"),
               ("h_wall", None, "W/m2K between plastic and mould. In published experiments: 3000 (PS, ABS), [[0, 1020], [100, 5384]] over the pressure in MPa (HDPE)"),
-              ("fill_time_s", None, "or flow_cm3_s"), ("pack_MPa", None, "[[seconds after switch-over, MPa], ...], starting at 0"), ("eject_s", None, "seconds after the start of injection. Not known? Set it long; last_to_solidify in the results then says how long cooling takes"),
+              ("fill_time_s", None, "or flow_cm3_s"), ("pack_MPa", None, "[[seconds after switch-over, MPa], ...], starting at 0; or pack_pressure_MPa and pack_time_s"), ("eject_s", None, "seconds after the start of injection. Not known? Set it long; last_to_solidify in the results then says how long cooling takes"),
               ("mould_compliance_um_per_MPa", _Hint(0), "how far the mould gives way under pressure; rigid if not given"), ("room_C", 23, "")]
     out = [f"# Draft for {files[0]}, written by `moldsolve new`. Fill in every null from the user, a data sheet or a publication; do not guess. Then: moldsolve check THIS_FILE",
            "# Lengths in mm, temperatures in C, pressures in MPa. All entries: moldsolve schema"]
     for key, value, note in lines:
-        if any(k in entries for k in {"wall_C": ("cooling",), "fill_time_s": ("flow_cm3_s",), "gate": ("gates",)}.get(key, ())):
+        if any(k in entries for k in {"wall_C": ("cooling",), "fill_time_s": ("flow_cm3_s",), "pack_MPa": ("pack_pressure_MPa",), "gate": ("gates",)}.get(key, ())):
             continue
         hint = isinstance(value, _Hint) and key not in entries
         value = entries.pop(key, value.value if isinstance(value, _Hint) else value)

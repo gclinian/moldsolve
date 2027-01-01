@@ -79,12 +79,11 @@ def _side(a, b, px, py):
 
 
 def _crossings(t, x, y, z, chunk=2_000_000):
-    """For uniform centres x, y, z: number of surface crossings below every centre, +1 where the line enters the solid and -1 where it leaves."""
-    hx, hy = x[1] - x[0] if len(x) > 1 else 1.0, y[1] - y[0] if len(y) > 1 else 1.0
+    """For centres x, y, z in rising order: number of surface crossings below every centre, +1 where the line enters the solid and -1 where it leaves."""
     lo, hi = t.min(1), t.max(1)
-    i0, i1 = (np.clip(f((v[:, 0] - x[0]) / hx), 0, len(x) - s).astype(int) for f, v, s in ((np.ceil, lo, 0), (np.floor, hi, 1)))
-    j0, j1 = (np.clip(f((v[:, 1] - y[0]) / hy), 0, len(y) - s).astype(int) for f, v, s in ((np.ceil, lo, 0), (np.floor, hi, 1)))
-    # one cell more on every side: ceil and floor round
+    i0, j0 = np.searchsorted(x, lo[:, 0]), np.searchsorted(y, lo[:, 1])
+    i1, j1 = np.searchsorted(x, hi[:, 0], "right") - 1, np.searchsorted(y, hi[:, 1], "right") - 1
+    # one cell more on every side: the exact test comes later
     i0, i1, j0, j1 = np.maximum(i0 - 1, 0), np.minimum(i1 + 1, len(x) - 1), np.maximum(j0 - 1, 0), np.minimum(j1 + 1, len(y) - 1)
     ni, nj = np.maximum(i1 - i0 + 1, 0), np.maximum(j1 - j0 + 1, 0)
     count = np.zeros((len(x), len(y), len(z) + 1), np.int32)
@@ -111,8 +110,8 @@ def _crossings(t, x, y, z, chunk=2_000_000):
 
 
 def winding(triangles, x, y, z) -> np.ndarray:
-    """How many shells enclose each point of the uniform grid x, y, z: 0 is outside, 2 or more where shells overlap."""
-    step = min((v[1] - v[0] for v in (x, y) if len(v) > 1), default=np.ptp(triangles[..., :2]))
+    """How many shells enclose each point of the grid x, y, z: 0 is outside, 2 or more where shells overlap."""
+    step = min((float(np.diff(v).min()) for v in (x, y) if len(v) > 1), default=np.ptp(triangles[..., :2]))
     for shift in (0.0, 1e-6, -1.7e-6):                          # a line that runs along a vertical wall can be lost to rounding: move it a little
         n = _crossings(triangles, x + shift * step, y + 0.7 * shift * step, z)
         if not n.sum(-1).any():
