@@ -136,7 +136,7 @@ def test_front_blocks():
 
 def test_v26_trends():
     """Hotter melt fills at lower pressure; slower injection leaves the melt colder."""
-    eta = cross_exp(0.21, 1.48e5, 1e-17, 24294.0, eta_max=1e6)      # PMMA V825, data/materials/pmma.yaml
+    eta = cross_exp(0.21, 1.48e5, 1e-17, 24294.0, eta_max=1e6)      # PMMA V825, moldsolve/data/pmma.yaml
     base, hot, slow = plate(eta), plate(eta, T_melt=543.0), plate(eta, Q=2e-7)
     pk = lambda r: float(np.interp(0.95, r.history["fraction"], r.history["p_gate"])) / 1e6     # the very last step is too grid dependent
     print(f"V26: gate pressure at 95 % filled {pk(base):.2f} MPa, +20 K melt {pk(hot):.2f} MPa; mean T {base.T.mean():.1f} K, slow {slow.T.mean():.1f} K")

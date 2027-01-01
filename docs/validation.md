@@ -1,6 +1,6 @@
 # Comparison with published experiments
 
-Four moulding experiments from the literature. The material data come from the papers, the measured points were read from their figures (`data/literature/`, with reading errors) or, for polyethylene, come with the authors' files. **No parameter was fitted to these measurements, but none of the comparisons was blind**: the measured values were known, and some inputs are not used as printed. Each section says which. All numbers here are from version 0.2.0. The result files are next to the scripts in `validation/`; the `git_commit` in them belongs to the development repository, which is not public. Computing times are for 8 cores of a Ryzen 7 8700G.
+Five moulding experiments from the literature. The material data come from the papers, the measured points were read from their figures (`data/literature/`, with reading errors) or, for polyethylene, come with the authors' files. **No parameter was fitted to these measurements, but none of the comparisons was blind**: the measured values were known, and some inputs are not used as printed. Each section says which. All numbers here are from version 0.2.0. The result files are next to the scripts in `validation/`; the `git_commit` in them belongs to the development repository, which is not public. Computing times are for 8 cores of a Ryzen 7 8700G.
 
 | Experiment | Compared | Result |
 |---|---|---|
@@ -8,6 +8,7 @@ Four moulding experiments from the literature. The material data come from the p
 | [ABS strip](#2-abs-strip) | cavity pressure, residual stress, milled curvature | pressure 1.7 and 2.8 MPa rms at peaks of 44 to 47 MPa; peak stress 1.4 to 1.5 times too large, core 2.8 times |
 | [Shrinkage of a polystyrene plate](#3-shrinkage-of-a-polystyrene-plate) | shrinkage in 11 conditions | 0.12 and 0.16 percentage points rms (measured 0.27 to 0.68 %); the effect of the packing pressure is 50 to 60 % of the measured one |
 | [Polyethylene plate](#4-polyethylene-plate) | cavity pressure, with crystallisation | 4 to 5 MPa rms at peaks of 57 and 59 MPa; the pressure falls to half within 0.3 s of the measured time |
+| [Glass fibres in a disk](#5-orientation-of-glass-fibres-in-a-disk) | fibre orientation | 0.09 to 0.15 rms along the flow, where two measured disks differ by 0.05 to 0.11 |
 
 ## 1. Polystyrene plate
 
@@ -105,3 +106,27 @@ The crystallisation kinetics (Schneider's equations), the contact between plasti
 | 24 cells, without kinetics and heat of crystallisation | 27.8 | 26.4 | 1.65 | 1.50 |
 
 The peak pressure is 3 MPa too low, and the pressure falls more evenly than measured. The paper gives calculated curves only in figures; they were not read off. Shrinkage and warpage of this plate were not measured.
+
+## 5. Orientation of glass fibres in a disk
+
+Vélez-García, [PhD thesis, Virginia Tech 2012](https://vtechworks.lib.vt.edu/handle/10919/27335), appendix B.1: polybutylene terephthalate with 30 wt% glass fibres, centre-gated disk 1.38 mm thick, filled in about a second until the front stood at 51.5 mm. The orientation was measured on sections of two disks, at four radii and 13 heights. `python validation/fibre_disk/run.py`, about 20 seconds.
+
+![Fibres in a disk](figures/fibre_disk.png)
+
+Circles and squares are the two disks. Blue: share of the orientation along the flow; orange: around the gate.
+
+The two parameters of the model, C_I = 0.0112 and κ = 0.40, were determined in a rheometer, in simple shear ([Mazahir, PhD thesis, Virginia Tech 2013](https://vtechworks.lib.vt.edu/handle/10919/50654)), not in the disk. The orientation measured at the gate is the input, so only the other three radii are predictions. As in the thesis, the melt is Newtonian (350 Pa s) and isothermal, and the fibres do not act on the flow. In a disk of this thickness the walls do cool the melt within a second; the data for that are not in the thesis.
+
+Error, rms over the 13 heights, against the mean of the two disks. In brackets: difference between the two disks.
+
+| Distance from the centre | along the flow | around the gate | across the thickness |
+|---|---|---|---|
+| 7.6 mm | 0.12 (0.11) | 0.11 (0.11) | 0.05 (0.02) |
+| 22.1 mm | 0.15 (0.09) | 0.13 (0.09) | 0.06 (0.01) |
+| 46.9 mm | 0.09 (0.05) | 0.13 (0.05) | 0.05 (0.01) |
+
+- The core with its fibres across the flow and the shell with fibres along it are there, with about the right width and values.
+- Too many fibres point across the thickness (0.07, measured 0.02). That comes with an interaction coefficient that is the same in all directions.
+- With random fibres at the gate instead of the measured ones the error is 0.10 to 0.13 along the flow and 0.05 to 0.15 across the thickness: the disk does not forget its gate. Without the slowing (κ = 1) it is 0.11 to 0.15 along the flow.
+- The component between flow and thickness is 0.09 in the calculation and mostly below 0.05 in the measurement, with a sign that changes; it was not compared further.
+- Cells of 1.5 mm in the plane instead of 0.75 mm change these errors by about 0.01.

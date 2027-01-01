@@ -16,14 +16,13 @@ class Law:
     shape: F
     interaction: F
     slow: F
-    inlet: V6
     table: AF
     n: int                  # intervals of the table
 
 
 def make(dev, f: Fibres) -> Law:
     t, l = closure_table(), Law()
-    l.shape, l.interaction, l.slow, l.inlet = f.shape, f.interaction, f.slow, V6(*f.inlet)
+    l.shape, l.interaction, l.slow = f.shape, f.interaction, f.slow
     l.table, l.n = dev.array(t.ravel(), F), len(t) - 1
     return l
 
@@ -145,12 +144,12 @@ def through(g: Grid, x: AV, c: int, ax: int) -> D:
 
 
 @wp.kernel(enable_backward=False)
-def carry(o: int, g: Grid, st: AB, l: Law, x: AV, f: AD, share: AD, par: AD, A: A6, An: A6):
+def carry(o: int, g: Grid, st: AB, x: AV, f: AD, share: AD, par: AD, inlet: A6, A: A6, An: A6):
     """Upwind step with the same flows as the melt (fill.transport). A cell that no melt has reached has the orientation 0."""
     c = o + wp.tid()
     a = A[c]
     if has(st[c], 4):
-        a = l.inlet
+        a = inlet[c]
     elif has(st[c], 1):
         s, out, got = V6(), D(0.0), F(0.0)
         for ax in range(3):

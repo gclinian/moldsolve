@@ -1,5 +1,4 @@
 """Packing against exact solutions."""
-from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -12,7 +11,7 @@ from moldsolve.materials import load_yaml
 from moldsolve.pvt import Linear, frozen_strain, tait_from_yaml
 from moldsolve.rheology import newtonian
 
-PMMA = tait_from_yaml(load_yaml(Path(__file__).resolve().parents[1] / "data/materials/pmma.yaml"))
+PMMA = tait_from_yaml(load_yaml("pmma"))
 H = 0.002
 
 

@@ -4,6 +4,8 @@
 # The authors took the p-v-T and viscosity coefficients from the Moldflow database of 2012 and corrected the viscosity with rotational rheometry.
 name: HDPE_Sabic_M80064
 synthetic: false
+processed:          # conditions in published experiments; not limits, and no advice of the supplier
+  - {melt_C: 220, mould_C: 50, h_wall: [[0, 1020], [100, 5384]], source: "10.3390/polym13010138, sections 2.1 and 2.3.4: plate 75.75 x 35.43 x 1.21 mm"}
 params:
   b1L: {value: 1.274e-3, unit: m^3/kg,   source: "10.3390/polym13010138", locator: "Table 2", note: "melt"}
   b2L: {value: 1.026e-6, unit: m^3/kg/K, source: "10.3390/polym13010138", locator: "Table 2", note: "melt"}

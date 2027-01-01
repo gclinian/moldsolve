@@ -36,7 +36,7 @@ def measured():
 
 
 def run(nz=16, dx=0.5e-3, device=None, t_end=6.0, crystals=True, dt_max=0.05, **change):
-    doc = load_yaml(HERE.parents[1] / "data/materials/hdpe_m80064.yaml")
+    doc = load_yaml("hdpe_m80064")
     doc["crystallisation"] = {**doc["crystallisation"], **change}
     eos, dev = pvt.tait_from_yaml(doc), Device(device)
     model = crystal.from_yaml(doc) if crystals else None

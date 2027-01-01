@@ -1,5 +1,4 @@
 """Crystallisation: the kinetics against an ordinary integrator, its heat against the balance of energy and a separate solution of a cooled plate, and the solid that it makes."""
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,7 +15,7 @@ from moldsolve.materials import load_yaml, thermal
 from moldsolve.pvt import tait_from_yaml
 from moldsolve.viscoelastic import Elastic, solid_from_yaml
 
-DOC = load_yaml(Path(__file__).resolve().parents[1] / "data/materials/hdpe_m80064.yaml")
+DOC = load_yaml("hdpe_m80064")
 HDPE, EOS = crystal.from_yaml(DOC), tait_from_yaml(DOC)
 NAKAMURA = crystal.Crystallisation(lambda T: np.log(0.8) - ((np.asarray(T, float) - 370.0) / 14.0) ** 2, order=2.5, T_end=420.0, latent=1.5e5)
 V3 = wp.vec3f
@@ -124,7 +123,7 @@ def test_elastic_solid(device):
     length is not."""
     from moldsolve.core.pack import pack
     from moldsolve.grid import Spacing
-    eos, G, nz = tait_from_yaml(load_yaml(Path(__file__).resolve().parents[1] / "data/materials/ps_678e.yaml")), 1.1e9, 12
+    eos, G, nz = tait_from_yaml(load_yaml("ps_678e")), 1.1e9, 12
     part, h = np.ones((1, 1, nz), bool), 1e-3 / nz
     r = pack(part, part & (np.arange(nz) == 0), part * 1.0, np.full(part.shape, 473.0), np.full(part.shape, 4e7), Spacing(1e-3, 1e-3, h, (True,) * 5 + (False,)), lambda rate, T, p: np.full(np.shape(rate), 1e3), eos,
              lambda t: None, T_melt=473.0, T_wall=328.0, k=0.16, cp=1900.0, glass=Elastic((G,)), h_wall=3000.0, t_end=25.0, dt_max=0.02, growth=1.1, device=device)

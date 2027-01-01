@@ -2,6 +2,9 @@
 # Appendix B, pp. 1895-1896, read from page images. The authors took the p-v-T data from another grade, Novodur PH-AT (their ref. 20).
 name: ABS_Novodur_P2X
 synthetic: false
+caution: "the p-v-T data are of another grade, Novodur PH-AT"
+processed:          # conditions in published experiments; not limits, and no advice of the supplier
+  - {melt_C: 240, mould_C: 50, h_wall: 3000, source: "10.1002/pen.10585, specimen B: strip 300 x 75 x 2.5 mm, walls 52 and 48 C"}
 params:
   # --- two-domain Tait, eq B.5-B.8, used with T - Tg(0) and B in Celsius like ps_678e.yaml; see the notes there. ---
   b1L: {value: 9.73e-4, unit: m^3/kg,   source: "10.1002/pen.10585", locator: "Table 3", note: "a0, melt"}

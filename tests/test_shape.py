@@ -97,16 +97,15 @@ def test_symmetry_and_wall_thickness():
 
 @pytest.fixture
 def case(tmp_path):
-    mm, root = 1e-3, __import__("pathlib").Path(__file__).resolve().parents[1]
+    mm = 1e-3
     write_stl(tmp_path / "bar.stl", box((0, -4 * mm, 0), (24 * mm, 4 * mm, 2 * mm)))
     c = dict(name="bar", stl="bar.stl", cell_mm=[2.0, 2.0, 0.25], symmetry_mm={"y": 0.0, "z": 1.0}, gate={"box": [[0, -4, 0], [2, 4, 2]]}, cut_off={"box": [[0, -4, 0], [2, 4, 2]]},
-             material=str(root / "data/materials/ps_678e.yaml"), melt_C=220, wall_C=50, h_wall=3000, fill_time_s=0.5, pack_MPa=[[0, 40], [30, 40]], eject_s=25, numerics={"dt_max": 0.3})
+             material="ps_678e", melt_C=220, wall_C=50, h_wall=3000, fill_time_s=0.5, pack_MPa=[[0, 40], [30, 40]], eject_s=25, numerics={"dt_max": 0.3})
     return tmp_path / "bar.yaml", c
 
 
 def cooling(**channel):
-    root = __import__("pathlib").Path(__file__).resolve().parents[1]
-    return dict(block_mm=[[-16, 0, 1], [40, 24, 25]], steel=str(root / "data/materials/steel_stavax.yaml"), open_s=5,
+    return dict(block_mm=[[-16, 0, 1], [40, 24, 25]], steel="steel_stavax", open_s=5,
                 channels=[dict(along="y", at_mm=[[2, 13], [22, 13]], diameter_mm=8, coolant_C=50, h_film=1e4) | channel])
 
 
@@ -114,7 +113,7 @@ def test_case_file_is_checked(case):
     from moldsolve.case import load_case, mesh
     path, c = case
     for change, message in ((dict(melt_c=3), "unknown"), (dict(flow_cm3_s=3.0), "either"), (dict(pack_MPa=[[1, 3]]), "starting at 0"), (dict(cooling=cooling()), "either wall_C"),
-                            (dict(wall_C=None, cooling=cooling(h_film=None)), "channel 1: give either"), (dict(wall_C=None, cooling=cooling(diameter=8)), "unknown")):
+                            (dict(wall_C=None, cooling=cooling(h_film=None)), "channels\\[0\\]: give either"), (dict(wall_C=None, cooling=cooling(diameter=8)), "unknown")):
         path.write_text(yaml.safe_dump(c | change))
         with pytest.raises(ValueError, match=message):
             load_case(path)
@@ -172,7 +171,7 @@ def test_polyethylene_from_the_case_file(case):
     from moldsolve.materials import load_yaml, thermal
     from moldsolve.pvt import tait_from_yaml
     path, c = case
-    material = __import__("pathlib").Path(__file__).resolve().parents[1] / "data/materials/hdpe_m80064.yaml"
+    material = "hdpe_m80064"
     c |= dict(material=str(material), wall_C=None, cooling=cooling(), h_wall=[[0, 1020], [100, 5384]])
     path.write_text(yaml.safe_dump(c))
     out = run(path, warp=False, log=lambda *a: None)

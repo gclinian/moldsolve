@@ -1,7 +1,7 @@
 """Second comparison with an injection-moulding EXPERIMENT: cavity pressure, residual stress and bow of an ABS strip cooled unevenly.
 
 Zoetelief, Douven, Ingen Housz, Polym. Eng. Sci. 36, 1886 (1996), specimen B: strip 300 x 75 x 2.5 mm, Novodur P2X, melt 513 K, walls 325 K and 321 K with 3000 W/m^2/K.
-All material data come from the same paper (data/materials/abs_novodur_p2x.yaml); nothing is fitted. Input: the pressure P1 measured near the entrance.
+All material data come from the same paper (moldsolve/data/abs_novodur_p2x.yaml); nothing is fitted. Input: the pressure P1 measured near the entrance.
 Compared: the pressures P2 and P3, the in-plane stress across the thickness, the curvature after milling (raw data of the stress), and the curvature of the whole bar.
 
     python validation/abs_strip/run.py [--dx 5 --nz 50] [--mould 2]
@@ -50,7 +50,7 @@ def main():
     ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
     ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
-    m = Polymer(ROOT / "data/materials/abs_novodur_p2x.yaml")
+    m = Polymer("abs_novodur_p2x")
     nx, ny = round(LENGTH / a.dx * 1e3), round(WIDTH / 2 / a.dx * 1e3)
     g = Spacing(LENGTH / nx, WIDTH / 2 / ny, THICKNESS / a.nz, (False, False, True, False, False, False))       # half the width
     cavity, gate = np.ones((nx, ny, a.nz), bool), np.zeros((nx, ny, a.nz), bool)

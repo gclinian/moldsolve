@@ -1,7 +1,7 @@
 """Comparison with an injection-moulding EXPERIMENT: cavity pressure and residual stress of a polystyrene plate.
 
 Zoetelief, Douven, Ingen Housz, Polym. Eng. Sci. 36, 1886 (1996), specimen A: fan gate 35 mm long, plate 80 x 35 x 2 mm, Styron 678E, melt 473 K,
-wall 328 K with 3000 W/m^2/K, 7.6e-6 m^3/s. All material data come from the same paper (data/materials/ps_678e.yaml); nothing is fitted here.
+wall 328 K with 3000 W/m^2/K, 7.6e-6 m^3/s. All material data come from the same paper (moldsolve/data/ps_678e.yaml); nothing is fitted here.
 Input: the pressure P1 measured at the entrance. Compared: the pressures P3 and P4, and the in-plane stress across the thickness after ejection.
 
     python validation/ps_plate/run.py [--dx 5 --nz 8] [--beta 43.45] [--no-warp]
@@ -83,7 +83,7 @@ def main():
     ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
     ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
-    m = Polymer(ROOT / "data/materials/ps_678e.yaml", beta=a.beta, T_melt=T_MELT)
+    m = Polymer("ps_678e", beta=a.beta, T_melt=T_MELT)
     if a.eos_as_printed or "_printed" in (a.warp_from or ""):
         if a.solver == "warp":
             raise SystemExit("--eos-as-printed needs --solver jax")

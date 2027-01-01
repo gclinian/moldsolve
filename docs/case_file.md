@@ -1,6 +1,6 @@
 # Case file
 
-`python -m moldsolve case.yaml` runs a case. Lengths are in mm, temperatures in °C, pressures in MPa. Paths are relative to the case file. Unknown entries are an error. See [`examples/tray`](../examples/tray) for two commented files.
+`moldsolve run case.yaml` runs a case, `moldsolve check case.yaml` only says what is wrong with it or what would be calculated. `moldsolve new part.stl` writes a draft, and `moldsolve schema` prints all entries as JSON Schema. Lengths are in mm, temperatures in °C, pressures in MPa. Paths are relative to the case file. Unknown entries are an error, and `null` is the same as leaving the entry out. See [`examples/tray`](../examples/tray) for two commented files.
 
 ## Entries
 
@@ -11,7 +11,7 @@
 | `symmetry_mm` | e.g. `{y: 0.0}`: model only the part above this plane |
 | `gate` **or** `gates` | where the melt enters, one [region](#regions) or a list of them. Put it at the far end of the gate land, not at the part itself |
 | `cut_off` | region(s) removed before the part warps (the gate) |
-| `material` | [material file](#material-files) |
+| `material` | name of a material that comes with the program (`moldsolve materials`), or your own [material file](#material-files) |
 | `melt_C`, `room_C` | temperatures of the melt and of the room |
 | `wall_C` **or** `cooling` | fixed wall temperature, or a mould with [cooling channels](#cooling) |
 | `wall_regions` | parts of the wall with a temperature of their own, e.g. around a hot runner: a list of regions, each with `wall_C` |
@@ -35,11 +35,14 @@
 
 ## Cooling
 
-`block_mm` (corners of the mould), `steel` and `coolant` (material files), `channels` (each `along`, `at_mm`, `diameter_mm`, `coolant_C`, and `flow_l_min` or `h_film`), `open_s` (from ejection to the next injection), `h_air`, `air_C`, `largest_cell_mm`. The temperature of the mould is calculated over repeated cycles until it repeats itself.
+`block_mm` (corners of the mould), `steel` and `coolant` (material files, e.g. `steel_stavax` and `water`), `channels` (each `along`, `at_mm`, `diameter_mm`, `coolant_C`, and `flow_l_min` or `h_film`), `open_s` (from ejection to the next injection), `h_air`, `air_C`, `largest_cell_mm`. The temperature of the mould is calculated over repeated cycles until it repeats itself.
 
 ## Options
 
-- `--cell 0.25`: another cell size than in the file.
+- `--set melt_C=230`: another value than in the file; can be repeated, and reaches inside: `--set switch_over.filled=0.98`, `--set gates[1].opens_s=0.4`. `null` takes an entry out.
+- `--cell 0.25`: another cell size.
+- The results of a run with `--set` or `--cell` are named after the change (`part_melt230.json`), so that they do not overwrite the others. `--name` chooses the name.
+- `--json`: the answer as one JSON object, progress on standard error.
 - `--output DIR`
 - `--device cpu` or `cuda:0`: by default the GPU if there is one. `--threads N` on a CPU.
 - `--no-warp`: stop before the elastic step and save the state. `--warp-only`: do only that step.
@@ -48,11 +51,22 @@
 
 - `<name>.html`: one page that opens in any browser, without a network: the part in 3-D with sections, the filling as an animation, the warped shape, curves over time, all numbers.
 - `<name>.json`: summary with the volume of the grid relative to the STL (`null` if several shells overlap), filling time, pressures, clamp force, air traps, weld lines, gate freeze-off, mass, shrinkage, warpage, stress, and remarks on the resolution.
+- `<name>_fields.npz`: all fields, for `moldsolve query`.
 - `<name>_mould.vtu`: per cell, in the mould: time of filling and of solidification, temperature of the front, shear rate and stress, weld lines, wall thickness, pressure at solidification, crystallised share, volumetric shrinkage, missing depth (sink marks and voids).
 - `<name>_part.vtu`: the free part: displacement, warpage, residual stress.
 - `<name>_tool.vtr`: temperature of the mould (only with `cooling`).
 
 The `.vtu` and `.vtr` files open in ParaView.
+
+Without a viewer, `moldsolve query` answers questions about a result, and `moldsolve schema --results` says what each number means:
+
+```bash
+moldsolve query results/part.json                                   # the fields and their ranges
+moldsolve query results/part.json solid_after_s --above 20          # where it is solid only after 20 s
+moldsolve query results/part.json warpage_z_um --line 0,0,0 60,0,0 --points 13
+moldsolve query results/part.json fill_time_s --at 30,0,2
+moldsolve query results/part.json --history gate_pressure_MPa
+```
 
 ## Material files
 
@@ -65,8 +79,9 @@ Every value is a number in SI units, or `{value: ..., unit: ..., source: ..., lo
 | Heat | `k` and `cp`, as one value, as `k_melt` and `k_solid`, or over the temperature in `table` |
 | Solid, one of | relaxation: the block `glass` with `G_Pa` and `tau_s`, and `WLF_Tr`, `WLF_C1`, `WLF_C2`, `WLF_C3` · elastic: `E` and `nu`, or `G_solid`. Without either, warpage is not calculated |
 | Crystallisation (optional) | the block `crystallisation`: `growth: mandelkern`, `hoffman-lauritzen` (Schneider's equations with nuclei) or `rate` (Nakamura's rule), latent heat, and how crystals thicken the melt. See `hdpe_m80064.yaml` |
+| Fibres (optional) | the block `fibres`: `aspect` (length / diameter), `interaction` (C_I) and `slow` (κ, 1 if not given) for their orientation; `share_by_volume`, or `share_by_weight` and the `density` of the fibre; `E`, `nu`, `alpha` of the fibre and `E_plastic`, `nu_plastic` of the plastic without fibres, for shrinkage and warpage. All other data of the file must be those of the filled plastic |
 
-`ps_678e.yaml` (amorphous, with relaxation) and `hdpe_m80064.yaml` (semi-crystalline) are complete examples.
+`ps_678e.yaml` (amorphous, with relaxation) and `hdpe_m80064.yaml` (semi-crystalline) in `src/moldsolve/data/` are complete examples. Optional entries: `caution` (a text that every run repeats in its remarks) and `processed` (settings of published experiments, each with its source).
 
 ## Resolution
 

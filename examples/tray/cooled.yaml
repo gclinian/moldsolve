@@ -1,5 +1,5 @@
 # The tray of case.yaml in a steel mould with cooling channels: the wall temperature is computed instead of given.
-# Run:  python examples/tray/make_stl.py && python -m moldsolve examples/tray/cooled.yaml
+# Run:  python examples/tray/make_stl.py && moldsolve run examples/tray/cooled.yaml
 # Made-up part, mould and process, to show the workflow. Lengths in mm, temperatures in C, pressures in MPa.
 name: tray_cooled
 stl: tray.stl
@@ -7,12 +7,12 @@ cell_mm: 1.0                    # or [x, y, z]. Coarse, for a first look; 8 cell
 symmetry_mm: {y: 0.0}           # model only y > 0
 gate: {box: [[-6, -8, 0], [-5.4, 8, 2]]}        # the melt enters here; also `centre` and `radius`
 cut_off: {box: [[-6, -8, 0], [0, 8, 2]]}        # cut away before the part warps
-material: ../../data/materials/ps_678e.yaml
+material: ps_678e
 melt_C: 220
 cooling:                        # instead of wall_C
   block_mm: [[-36, 0, -34], [90, 45, 46]]       # corners of the mould; it ends at the symmetry plane
-  steel: ../../data/materials/steel_stavax.yaml
-  coolant: ../../data/materials/water.yaml
+  steel: steel_stavax
+  coolant: water
   channels:                     # straight, through the whole mould; at_mm: the two other coordinates, one pair or several
     - {along: y, at_mm: [[6, -14], [30, -14], [54, -14]], diameter_mm: 8, coolant_C: 40, flow_l_min: 8}
     - {along: y, at_mm: [[6, 26], [30, 26], [54, 26]], diameter_mm: 8, coolant_C: 40, flow_l_min: 8}     # or h_film in W/m^2/K

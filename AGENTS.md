@@ -1,0 +1,26 @@
+# For AI agents
+
+MoldSolve simulates injection moulding in 3-D: filling, packing and cooling, mould temperature, warpage, residual stress.
+
+## Using it
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e .      # Python 3.12 or later; once
+.venv/bin/moldsolve guide                               # read this first: the steps, what to ask the user, what the results are worth
+```
+
+Every command (`inspect`, `new`, `check`, `run`, `query`, `compare`, `materials`, `schema`) takes `--json`; then standard output is one JSON object. Exit codes: 0 done, 2 wrong input, 3 the calculation failed. The same commands are tools over MCP: `pip install -e ".[mcp]"`, then `moldsolve mcp`.
+
+Three rules:
+
+1. **Never invent an input** (material data, temperatures, pressures, heat transfer, place of the gate). Ask the user, or cite a source. Say what you assumed.
+2. **Pass on `remarks`**, and check a result on a finer grid before you rely on it.
+3. **Do not claim more accuracy than `docs/validation.md` shows.** Warpage has never been compared with a measurement.
+
+## Changing it
+
+- `src/moldsolve/core/`: the solvers, kernels in NVIDIA Warp. `case.py`: one run from a case file. `schema.py`: what a case file may contain, in one place; new entries and new results go there, and the tests check that they are explained. `cli.py`, `survey.py`, `query.py`, `server.py`: the commands. `reference/`: older solvers in JAX, only for the tests.
+- `docs/method.md` has the equations and what is not modelled.
+- Tests: `pip install -e ".[reference,dev]"`, then `python -m pytest`. All of them take some minutes; `tests/test_cli.py` and `tests/test_shape.py` take seconds. Do not loosen a limit to make a test pass.
+- A kernel is a closure over its data types. Do not write `from __future__ import annotations` in a module with such kernels: Warp reads the annotations.
+- Read `CONTRIBUTING.md` before you add material values or a comparison with measurements: every value needs a source.

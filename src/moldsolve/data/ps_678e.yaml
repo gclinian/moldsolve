@@ -2,6 +2,9 @@
 # Zoetelief, Douven, Ingen Housz, Polym. Eng. Sci. 36(14), 1886 (1996), 10.1002/pen.10585, Appendix B, pp. 1895-1896, read from page images.
 name: PS_Styron678E
 synthetic: false
+processed:          # conditions in published experiments; not limits, and no advice of the supplier
+  - {melt_C: 200, mould_C: 55, h_wall: 3000, source: "10.1002/pen.10585, specimen A: plate 80 x 35 x 2 mm"}
+  - {melt_C: 230, mould_C: 50, pack_MPa: 35, source: "10.1002/pen.10249, Table 2, standard setting: plate 300 x 120 x 2.4 mm"}
 params:
   # --- two-domain Tait, eq B.5-B.8. Eq B.8 is printed with T - Tg, Tg = Tg(0) + s p. Taken literally, the volume would jump by +0.9 % on
   # solidifying at 50 MPa; with T - Tg(0) the two branches meet within 0.1 %. The second form is used: it is also the usual Tait equation. ---

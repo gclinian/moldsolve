@@ -323,11 +323,10 @@ def test_loose_cells_at_the_front(device, monkeypatch):
 def test_gate_is_open_to_the_melt(device):
     """A strip fed through its first column. There is no wall where the melt comes in, so that column does not freeze before the middle of the strip, whether its cells are long or short;
     somewhat later, because fresh melt goes through it. (Cooled through that face, the short cells closed after half the time.)"""
-    from pathlib import Path
     from moldsolve.core.pack import Packing
     from moldsolve.materials import load_yaml
     from moldsolve.pvt import tait_from_yaml
-    eos = tait_from_yaml(load_yaml(Path(__file__).resolve().parents[1] / "data/materials/ps_678e.yaml"))
+    eos = tait_from_yaml(load_yaml("ps_678e"))
     for dx in (4e-3, 1e-3):
         part = np.ones((round(0.024 / dx), 1, 4), bool)
         gate = np.zeros_like(part)

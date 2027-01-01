@@ -1,6 +1,6 @@
 """Third comparison with an injection-moulding EXPERIMENT: shrinkage of a polystyrene plate under eleven moulding conditions.
 
-Jansen, van Dijk, Husselman, Polym. Eng. Sci. 38, 838 (1998), plate 300 x 120 x 2.4 mm with a film gate, PS 678E: the grade of data/materials/ps_678e.yaml, whose data come from
+Jansen, van Dijk, Husselman, Polym. Eng. Sci. 38, 838 (1998), plate 300 x 120 x 2.4 mm with a film gate, PS 678E: the grade of moldsolve/data/ps_678e.yaml, whose data come from
 another laboratory paper (Zoetelief et al. 1996) and are not touched here. Measured: the distance of grid points 50 mm apart around the middle, two days after moulding.
 
     python validation/ps_shrinkage/run.py --vary packing_MPa --value 70 [--gate 1.2 --mould 1.2e-12]
@@ -41,7 +41,7 @@ def main():
     a = ap.parse_args()
     c = STANDARD | ({} if a.value is None else {a.vary: a.value})
     T_melt, T_wall = c["melt_C"] + 273.15, c["mould_C"] + 273.15
-    m = Polymer(ROOT / "data/materials/ps_678e.yaml", beta=43.45, T_melt=473.0)      # pressure coefficient of the viscosity: the choice made in m4
+    m = Polymer("ps_678e", beta=43.45, T_melt=473.0)      # pressure coefficient of the viscosity: the choice made in m4
     nx, ny = round(LENGTH / a.dx * 1e3), round(WIDTH / 2 / a.dx * 1e3)
     g = Spacing(LENGTH / nx, WIDTH / 2 / ny, THICKNESS / 2 / a.nz, (False, False, True, False, True, False))      # half the width, half the thickness
     cavity = np.ones((nx + 1, ny, a.nz), bool)

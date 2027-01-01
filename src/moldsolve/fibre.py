@@ -20,12 +20,21 @@ class Fibres:
     aspect: float                       # length / diameter
     interaction: float                  # C_I: how much fibres disturb each other
     slow: float = 1.0                   # kappa: 1 = Folgar and Tucker, smaller = orientation develops more slowly
-    inlet: tuple = RANDOM               # orientation at the gate
+    inlet: object = RANDOM              # orientation at the gate: six numbers, or an array over the box (..., 6), of which the cells of the gates count
 
     @property
     def shape(self):
         """Factor of the rate of strain in Jeffery's equation."""
         return (self.aspect**2 - 1) / (self.aspect**2 + 1)
+
+
+def from_yaml(doc: dict) -> Fibres | None:
+    """How the fibres of a material file turn (block `fibres`: aspect, interaction, slow), or None if it has no fibres."""
+    from .materials import has, value
+    if not doc.get("fibres"):
+        return None
+    d = {"name": doc["name"] + ", fibres", "params": doc["fibres"]}
+    return Fibres(value(d, "aspect"), value(d, "interaction"), value(d, "slow") if has(d, "slow") else 1.0)
 
 
 def matrix(a):

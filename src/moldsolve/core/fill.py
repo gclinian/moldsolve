@@ -528,6 +528,9 @@ class Filling:
         self.par, self.time, self.none = z(2), z(1), z(1, F)
         self.fibres = fibre.make(dev, fibres) if fibres else None
         self.A, self.A2, self.span = (z(n, fibre.V6), z(n, fibre.V6), z(1)) if fibres else (None,) * 3
+        if fibres:
+            given = np.asarray(fibres.inlet, np.float32)
+            self.inlet = dev.array(num.pack(given) if given.ndim > 1 else np.tile(given, (n, 1)), fibre.V6)
         hv = V3(*fl.h)
         parts = [[z(m, V8) for m in fl.sizes] for _ in range(4)]
 
@@ -561,7 +564,7 @@ class Filling:
             run(give, n, [g, st, fl.x, f[0], self.par], [self.give])
             run(transport, n, [g, st, fl.x, f[0], T[0], self.shift, self.give, self.par, self.T_melt], [f[1], T[1]])
             if fibres:
-                run(fibre.carry, n, [g, st, self.fibres, fl.x, f[0], self.give, self.par, self.A], [self.A2])
+                run(fibre.carry, n, [g, st, fl.x, f[0], self.give, self.par, self.inlet, self.A], [self.A2])
             even(f[1], T[1])
             for _ in range(SWEEPS if groups else 0):
                 run(gather, m, [*groups, st, f[1], T[1]], [have])
@@ -649,7 +652,7 @@ class Filling:
         when[new & np.isnan(when)] = self.time.numpy()[0]
         if self.fibres:
             A = self.A.numpy().copy()
-            A[new] = self.fibres.inlet
+            A[new] = self.inlet.numpy()[new]
             self.A.assign(A)
         self.flow.state.assign(st), self.f.assign(f), self.T.assign(T), self.flow.held.assign(held), self.when.assign(when)
         return added

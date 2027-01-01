@@ -473,21 +473,24 @@ class Elastic:
 HEX8 = [0, 1, 3, 2, 4, 5, 7, 6]             # corners in the order of files and of moldsolve.reference.jaxfem
 
 
-def warp(part, g, shrinkage, *, E, nu, stress0=None, tol=1e-8, maxiter=2000, device=None):
-    """The same as moldsolve.reference.jaxfem.warp, without JAX-FEM."""
+def warp(part, g, shrinkage, *, E=None, nu=None, stiffness=None, stress0=None, tol=1e-8, maxiter=2000, device=None):
+    """The same as moldsolve.reference.jaxfem.warp, without JAX-FEM. stiffness, instead of E and nu: materials (m, 6, 6) and the box of the number of every cell's material."""
     from ..warpage import Warpage, slopes
     part = np.asarray(part, bool)
     if scipy.ndimage.label(part)[1] > 1:
         raise ValueError("the part has separate pieces")
     ijk = np.argwhere(part)
     pick = lambda a: np.broadcast_to(np.asarray(a, float), part.shape)[part]
-    if np.ndim(E) or np.ndim(nu):
+    if stiffness is not None:
+        C, kind = stiffness
+    elif np.ndim(E) or np.ndim(nu):
         kinds, number = np.unique(np.stack([pick(E), pick(nu)], 1), axis=0, return_inverse=True)
         kind = np.zeros(part.shape, np.int32)
         kind[part] = number.ravel()
     else:
         kinds, kind = np.array([[E, nu]], float), None
-    C = isotropic(*kinds.T)
+    if stiffness is None:
+        C = isotropic(*kinds.T)
     S = Elastic(part, g[:3], g.sym, C, kind, device=device)
     e0 = np.zeros((*part.shape, 6))
     e0[..., :3] = np.broadcast_to(np.asarray(shrinkage, float), part.shape)[..., None]
@@ -498,9 +501,9 @@ def warp(part, g, shrinkage, *, E, nu, stress0=None, tol=1e-8, maxiter=2000, dev
     if stress0 is not None:
         a = a + fields(voigt(np.asarray(stress0, float)))
     f = np.zeros((len(ijk), 24))
-    for m in range(len(C)):
-        on = S.kind == m
-        f[on] = a[on].reshape(-1, 24) @ S.L[m].reshape(24, 24).T
+    order = np.argsort(S.kind, kind="stable")
+    for on in np.split(order, np.flatnonzero(np.diff(S.kind[order])) + 1):            # the cells of one material
+        f[on] = a[on].reshape(-1, 24) @ S.L[S.kind[on[0]]].reshape(24, 24).T
     corner, n = S.top.corner, len(S.top.at)
     b = -np.stack([np.bincount(corner.ravel(), f[:, i::3].ravel(), minlength=n) for i in range(3)], 1)
     u, its, res = S.solve(b, tol, maxiter)

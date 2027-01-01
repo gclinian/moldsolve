@@ -1,0 +1,265 @@
+"""The command line, the survey of a part, questions to a result, and the tools for AI agents. The questions are asked about a run whose answers are known from its own files."""
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+import yaml
+
+from moldsolve import materials, report, schema
+from moldsolve.cli import main
+from moldsolve.shape import box, write_stl
+
+mm = 1e-3
+
+
+def ask(capfd, *args):
+    """Exit code and the JSON answer, which must be all there is on standard output."""
+    code = main([*map(str, args), "--json"])
+    return code, json.loads(capfd.readouterr().out)
+
+
+@pytest.fixture(scope="module")
+def part(tmp_path_factory):
+    """A plate 24 x 8 x 2 mm with a tab 4 x 4 x 1 mm as gate, in two shells that overlap."""
+    d = tmp_path_factory.mktemp("part")
+    write_stl(d / "plate.stl", np.concatenate([box((0, -4 * mm, 0), (24 * mm, 4 * mm, 2 * mm)), box((-4 * mm, -2 * mm, 0), (1 * mm, 2 * mm, 1 * mm))]))
+    return d
+
+
+@pytest.fixture(scope="module")
+def result(part):
+    """Two runs, made by the command itself: as in the file, and with a hotter melt."""
+    entries = dict(stl="plate.stl", cell_mm=[1.0, 1.0, 0.25], symmetry_mm={"y": 0.0}, gate={"box": [[-4, -2, 0], [-3, 2, 1]]}, cut_off={"box": [[-4, -2, 0], [0, 2, 1]]}, material="ps_678e", melt_C=220, wall_C=50, h_wall=3000,
+                   fill_time_s=0.5, pack_MPa=[[0, 40], [10, 40]], eject_s=15, numerics={"dt_max": 0.3})
+    (part / "plate.yaml").write_text(yaml.safe_dump(entries))
+    assert main(["run", str(part / "plate.yaml"), "--quiet"]) == 0
+    assert main([str(part / "plate.yaml"), "--quiet", "--set", "melt_C=235"]) == 0              # without the word run, as before
+    return part / "results/plate.json"
+
+
+def test_answers_are_json_and_nothing_else(part, result):
+    """In a process of its own, with everything that Warp and compiled code may print."""
+    env = os.environ | {"OMP_NUM_THREADS": "2"}
+    go = lambda *a: subprocess.run([sys.executable, "-m", "moldsolve", *a], capture_output=True, text=True, env=env, cwd=part)
+    r = go("run", "plate.yaml", "--json", "--name", "again")
+    said = json.loads(r.stdout)
+    assert r.returncode == 0 and said["ok"] and said["name"] == "again" and "filling" in r.stderr and "history" not in said and len(r.stdout) < 5000
+    first = json.loads(result.read_text())
+    assert said["part_mass_g"] == pytest.approx(first["part_mass_g"], rel=1e-3)
+    assert all((part / f).is_file() for f in said["files"])
+    r = go("run", "missing.yaml", "--json")
+    assert r.returncode == 2 and json.loads(r.stdout) == {"ok": False, "error": "input", "problems": [{"at": "", "problem": "there is no file missing.yaml"}]}
+    r = go("run", "missing.yaml")
+    assert r.returncode == 2 and r.stdout == "" and "missing.yaml" in r.stderr
+    r = go("run", "plate.yaml", "--json", "--set", "numerics.dt_max=0.3", "--warp-only", "--name", "never")
+    assert r.returncode == 2 and "--no-warp" in json.loads(r.stdout)["problems"][0]["problem"]
+
+
+def test_all_problems_at_once(part, capfd):
+    path = part / "wrong.yaml"
+    path.write_text("stl: plate.stl\ncell_mm: 0\ngate: {box: [[0, 0, 0], [1, 1]]}\nmateriel: ps_678e\nmelt_C: 1e2x\nwall_C: 50\nh_wall: 3e3\nfill_time_s: 1\neject_s: null\npack_MPa: [[0, 1, 2]]\n")
+    code, said = ask(capfd, "check", path)
+    at = {p["at"]: p["problem"] for p in said["problems"]}
+    assert code == 2 and not said["ok"]
+    assert set(at) == {"cell_mm", "gate.box[1]", "materiel", "melt_C", "h_wall", "eject_s", "pack_MPa[0]", "material"}
+    assert "did you mean material?" in at["materiel"] and "3.0e+3" not in at["melt_C"] and "YAML reads" in at["h_wall"] and at["eject_s"].startswith("missing")
+    path.write_text("stl: [1, 2\n")
+    assert "not valid YAML" in ask(capfd, "check", path)[1]["problems"][0]["problem"]
+    path.write_text("just text\n")
+    assert "not a case file" in ask(capfd, "check", path)[1]["problems"][0]["problem"]
+
+
+@pytest.mark.parametrize("change, at, word", [
+    (["material=abs"], "material", "abs_novodur_p2x"), (["material=pc"], "material", "viscosity"), (["material=water"], "material", "coolant"), (["melt_C=80"], "melt_C", "100 C"), (["wall_C=120"], "wall_C", "100 C"),
+    (["stl=no.stl"], "stl", "no.stl"), (["gate.box=[[1,0,0],[0,1,1]]"], "gate.box", "lower"), (["gate.box=[[50,0,0],[60,1,1]]"], "gate", "from [-4, 0, 0] to [24, 4, 2] mm"), (["eject_s=0.2"], "eject_s", "later"),
+    (["fill_time_s=null"], "", "neither"), (["flow_cm3_s=3"], "", "both"), (["gate.radius=3"], "gate", "either"), (["gates[0].box=1"], "gates[0].box", "cannot be set")])
+def test_what_is_wrong_and_where(part, result, capfd, change, at, word):
+    code, said = ask(capfd, "check", part / "plate.yaml", *(x for c in change for x in ("--set", c)))
+    assert code == 2 and [p["at"] for p in said["problems"]] == [at] and word in said["problems"][0]["problem"], said
+
+
+def test_inspect_finds_what_was_built(part, capfd):
+    code, s = ask(capfd, "inspect", part / "plate.stl")
+    assert code == 0 and s["size_mm"] == [28, 8, 2] and s["low_corner_mm"] == [-4, -4, 0] and s["volume_cm3"] == pytest.approx(0.4, rel=0.01) and s["pieces"] == 1
+    assert s["wall_thickness_mm"]["median"] == pytest.approx(2, rel=0.03) and s["wall_thickness_mm"]["thinnest_1pct"] == pytest.approx(1, rel=0.03) and s["walls_normal_to"]["z"] > 0.9
+    assert s["symmetric_about_mm"] == {"y": 0}
+    f = s["outer_faces"][0]
+    assert f["side"] == "x_min" and f["area_mm2"] == pytest.approx(4, rel=0.03) and f["from_mm"] == [-4, -2, 0] and f["to_mm"] == [-4, 2, 1] and f["same_section_up_to_mm"] == 0
+    assert ask(capfd, "inspect", part / "plate.stl", "--unit", 25.4)[1]["size_mm"] == pytest.approx([711.2, 203.2, 50.8])
+    assert any("inches" in n for n in ask(capfd, "inspect", part / "plate.stl", "--unit", 0.1)[1]["notes"])
+    assert not any("edges" in n for n in s["notes"])
+    cube = box((0, 0, 0), (9 * mm, 9 * mm, 9 * mm))
+    write_stl(part / "open.stl", cube[1:])                                  # without half of its lower face
+    code, s = ask(capfd, "inspect", part / "open.stl")
+    assert code == 2 and "not closed" in s["problems"][0]["problem"]
+    write_stl(part / "open.stl", cube[:-1])                                 # of a vertical one: the grid does not see it
+    code, s = ask(capfd, "inspect", part / "open.stl")
+    assert code == 0 and s["volume_cm3"] == pytest.approx(0.729, rel=1e-3) and any("3 edges" in n for n in s["notes"])
+
+
+def test_thickness_of_an_inclined_wall():
+    """A plate of 2 mm turned by 30 degrees: 2 mm, not the longer way along an axis of the grid."""
+    from moldsolve.survey import inspect
+    import tempfile
+    t, a = box((-20 * mm, -10 * mm, -1 * mm), (20 * mm, 10 * mm, 1 * mm)), np.radians(30)
+    t = t @ np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+    with tempfile.TemporaryDirectory() as d:
+        write_stl(f"{d}/a.stl", t)
+        s = inspect(f"{d}/a.stl")
+    assert s["wall_thickness_mm"]["median"] == pytest.approx(2, rel=0.1) and s["walls_normal_to"]["inclined"] > 0.9
+
+
+def test_draft_can_be_filled_in_and_checked(part, capfd):
+    """What `new` suggests in its comments is a working case once the values that only a person knows are there."""
+    import re
+    path = part / "draft.yaml"
+    code, s = ask(capfd, "new", part / "plate.stl", "-o", path, "--set", "material=ps_678e")
+    assert code == 0 and s["to_fill_in"] == ["gate", "melt_C", "wall_C", "h_wall", "fill_time_s", "pack_MPa", "eject_s"]
+    assert ask(capfd, "new", part / "plate.stl", "-o", path)[0] == 2                            # does not overwrite
+    code, said = ask(capfd, "check", path)
+    assert code == 2 and {p["at"] for p in said["problems"]} == {"", "melt_C", "h_wall", "pack_MPa", "eject_s"}
+    text = path.read_text()
+    region = re.search(r"#   x_min.*?(\{box.*\})", text).group(1)
+    text = re.sub(r"(?m)^gate: null", f"gate: {region}", text)
+    text = re.sub(r"(?m)^# (symmetry_mm|cut_off)", r"\1", text)
+    for k, v in dict(melt_C=220, wall_C=50, h_wall=3000, fill_time_s=0.5, pack_MPa=[[0, 40], [10, 40]], eject_s=15).items():
+        text = text.replace(f"{k}: null", f"{k}: {v}")
+    path.write_text(text)
+    code, said = ask(capfd, "check", path)
+    assert code == 0 and said["ready"] and said["modelled_fraction"] == 0.5 and said["cells_across"] == {"thinnest_5pct_of_the_part": 4, "gate": 2} and said["cut_off_share"] == pytest.approx(16 / 400, rel=0.1) and said["volume_cm3"] == pytest.approx(0.4, rel=0.01)
+
+
+def test_questions_about_a_result(result, capfd):
+    """Against the files of the run itself."""
+    summary = json.loads(result.read_text())
+    with np.load(str(result).replace(".json", "_fields.npz")) as z:
+        d = dict(z)
+    x = d["origin_mm"] + (np.argwhere(d["cavity"]) + 0.5) * d["spacing_mm"]
+    solid = d["cell_solid_after_s"]
+    _, s = ask(capfd, "query", result)
+    assert {"fill_time_s", "von_mises_MPa", "warpage_um", "displacement_y_um"} <= {f["field"] for f in s["fields"]} and all(f["meaning"] for f in s["fields"])
+    _, s = ask(capfd, "query", result, "solid_after_s")
+    i = int(np.nanargmax(solid))
+    assert s["max"] == pytest.approx(solid[i], rel=1e-4) and np.abs(s["max_at_mm"] - x[i]).max() < 1e-3 and s["percentiles"]["50"] == pytest.approx(np.nanpercentile(solid, 50), rel=1e-4)
+    _, s = ask(capfd, "query", result, "warpage_um")
+    assert s["max"] == pytest.approx(summary["warpage_max_um"], rel=1e-4)
+    # a place, the same place behind the plane of symmetry, and one outside
+    _, s = ask(capfd, "query", result, "solid_after_s", "--at=10.2,1.3,0.9", "--at=10.2,-1.3,0.9", "--at", "10,0,5")
+    here = solid[np.abs(x - [10.5, 1.5, 0.875]).sum(1).argmin()]
+    assert s["places"][0]["value"] == s["places"][1]["value"] == pytest.approx(here, rel=1e-4) and s["places"][2]["value"] is None and s["places"][2]["nearest_is_mm_away"] > 3
+    _, s = ask(capfd, "query", result, "displacement_y_um", "--at=10,4,0", "--at=10,-4,0")
+    assert s["places"][0]["value"] == -s["places"][1]["value"] != 0
+    _, s = ask(capfd, "query", result, "displacement_x_um", "--line", "0,2,1", "24,2,1", "--points", 7)
+    v = np.array(s["values"])
+    assert s["distance_mm"] == [0, 4, 8, 12, 16, 20, 24] and (np.diff(v) < 0).all() and (v[0] - v[-1]) / 24e3 * 100 == pytest.approx(summary["mean_linear_shrinkage_percent"], abs=0.1)
+    _, s = ask(capfd, "query", result, "solid_after_s", "--top", 3, "--box", "5,0,0", "20,4,2")
+    top = np.array([q["at_mm"] for q in s["highest"]])
+    inside = (x >= [5, 0, 0]).all(1) & (x <= [20, 4, 2]).all(1)
+    assert s["highest"][0]["value"] == pytest.approx(solid[inside].max(), rel=1e-4) and np.linalg.norm(top[0] - top[1]) >= s["at_least_mm_apart"]
+    limit = float(np.nanpercentile(solid, 80))
+    _, s = ask(capfd, "query", result, "solid_after_s", "--above", limit)
+    assert s["share_of_the_cells_with_a_value"] == pytest.approx((solid > limit).sum() / np.isfinite(solid).sum(), rel=1e-4) and sum(r["cells"] for r in s["largest"]) == (solid > limit).sum()
+    assert np.prod(np.array(s["largest"][0]["high_corner_mm"]) - s["largest"][0]["low_corner_mm"]) >= s["largest"][0]["volume_mm3"] - 1e-6
+    _, s = ask(capfd, "query", result, "--history")
+    assert "gate_pressure_MPa" in s["histories"] and all(s["histories"].values())
+    _, s = ask(capfd, "query", result, "--history", "gate_pressure_MPa", "--points", 12)
+    assert len(s["time_s"]) <= 14 and s["max"] == pytest.approx(40, rel=0.01) and s["time_s"][-1] == pytest.approx(15, rel=0.01)
+    code, s = ask(capfd, "query", result, "warpage")
+    assert code == 2 and "did you mean warpage_um?" in s["problems"][0]["problem"]
+
+
+def test_comparison(result, capfd):
+    other = result.with_name("plate_melt235.json")
+    _, s = ask(capfd, "compare", result, other)
+    a, b = (json.loads(f.read_text()) for f in (result, other))
+    assert s["different_input"] == {"melt_C": [220, 235]} and "cells" in s["same"]
+    q = s["results"]["injection_pressure_max_MPa"]
+    assert q["change"] == pytest.approx(b["injection_pressure_max_MPa"] - a["injection_pressure_max_MPa"], rel=0.01) and q["change"] < 0 and q["unit"] == "MPa" and "change_percent" not in s["results"]["hottest_C"]
+
+
+def test_everything_is_explained(result):
+    """Every number of a run has a unit and a meaning, and every field."""
+    summary = json.loads(result.read_text())
+    assert not set(summary) - set(schema.RESULTS)
+    with np.load(str(result).replace(".json", "_fields.npz")) as z:
+        assert not {n[5:] for n in z if n.startswith(("cell_", "node_"))} - {*report.FIELDS, *report.NODAL}
+
+
+def test_schema_describes_every_entry(capfd):
+    def walk(x, at=""):
+        for k, v in x.get("properties", {}).items():
+            assert v.get("description") or k in "xyz" or at.endswith("switch_over"), f"{at}.{k} has no description"
+            walk(v, f"{at}.{k}")
+            walk(v.get("items", {}), f"{at}.{k}")
+    s = ask(capfd, "schema")[1]
+    walk(s)
+    assert s["required"] == ["stl", "cell_mm", "material", "melt_C", "h_wall", "pack_MPa", "eject_s"] and s["properties"]["room_C"]["default"] == 23.0
+
+
+def test_materials_are_what_they_are_said_to_be(capfd):
+    """`complete` must mean that all the laws can be built, and only then."""
+    from moldsolve import crystal, pvt, viscoelastic
+    from moldsolve.core import law
+    from moldsolve.core.device import Device
+    dev = Device("cpu", 1)
+    for m in ask(capfd, "materials")[1]["materials"]:
+        if m["use"] != "plastic":
+            continue
+        doc = materials.load_yaml(m["material"])
+        try:
+            eos = pvt.tait_from_yaml(doc)
+            law.from_yaml(dev, doc), materials.thermal(doc, eos.b5), crystal.from_yaml(doc)
+            works = viscoelastic.solid_from_yaml(doc) is not None
+        except KeyError:
+            works = False
+        assert works == m["complete"], m
+    assert ask(capfd, "materials", "nylon")[0] == 2
+
+
+def test_guide_names_only_what_exists(capfd):
+    """The commands, options and results in the guide are those of the program."""
+    import re
+    from moldsolve.cli import COMMANDS, _parser
+    text = ask(capfd, "guide")[1]["text"]
+    used = set(re.findall(r"`?moldsolve (\w+)", text)) - {"query", "case"}
+    assert used <= set(COMMANDS)
+    options = {o for p in _parser()._subparsers._group_actions[0].choices.values() for a in p._actions for o in a.option_strings}
+    assert set(re.findall(r"(?<![\w-])--[a-z]+(?:-[a-z]+)*", text)) <= options
+    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "processed", "ps_678e"}
+    for word in re.findall(r"`([a-z]+(?:_\w+)+)`", text):
+        assert word in known, word
+
+
+def test_tools_for_agents(part, result):
+    """A client starts the server, as an agent's program does, and goes through a whole piece of work."""
+    pytest.importorskip("mcp")
+    import asyncio
+    from mcp import Client, StdioServerParameters
+
+    async def work():
+        async with Client(StdioServerParameters(command=sys.executable, args=["-m", "moldsolve", "mcp"], env=dict(os.environ))) as c:
+            tools = {t.name: t for t in (await c.list_tools()).tools}
+            assert {"guide", "inspect_part", "new_case", "check_case", "start_run", "run_status", "query_result", "compare_results"} <= set(tools) and all(t.description for t in tools.values())
+
+            async def call(tool, **k):
+                return json.loads((await c.call_tool(tool, k)).content[0].text)
+            assert "must not make up" in (await c.call_tool("guide", {})).content[0].text
+            assert (await call("inspect_part", stl=str(part / "plate.stl")))["size_mm"] == [28, 8, 2]
+            case = str(part / "plate.yaml")
+            assert (await call("check_case", case=case, change={"melt_C": None}))["problems"][0]["at"] == "melt_C"
+            assert not (await call("start_run", case=case, change={"melt_C": 20}))["ok"]
+            r = await call("start_run", case=case, change={"pack_MPa": [[0, 20], [10, 20]]}, name="low", threads=2)
+            for _ in range(20):
+                s = await call("run_status", run=r["run"], wait_s=10)
+                if s["state"] != "running":
+                    break
+            assert s["state"] == "done" and s["name"] == "low"
+            mine = next(f for f in s["files"] if f.endswith(".json"))
+            q = await call("query_result", result=mine, field="pressure_at_solidification_MPa", line=[[-1, 0, 1], [24, 0, 1]], points=6)
+            assert len(q["values"]) == 6
+            q = await call("compare_results", results=[str(result), mine])
+            assert q["different_input"] == {"pack_MPa": [[[0, 40], [10, 40]], [[0, 20], [10, 20]]]} and q["results"]["mean_linear_shrinkage_percent"]["change"] > 0
+    asyncio.run(work())

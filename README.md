@@ -11,15 +11,17 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 - **Filling**: front, pressure, shear heating, air traps, weld lines, clamp force. Several gates, each with its own opening time; switch-over by volume, time or pressure; machine limit.
 - **Packing and cooling**: pressure-dependent volume, gate freeze-off, sink marks and voids, shrinkage.
 - **Semi-crystalline plastics**: crystallisation kinetics (Schneider, Nakamura) with their heat, volume and effect on the viscosity.
+- **Short fibres**: orientation during filling, and with it stiffness, shrinkage and warpage in each direction.
 - **Mould**: steady cycle with cooling channels, film coefficient from the flow rate.
 - **Warpage and residual stress**: viscoelastic solidification, or elastic where no relaxation data exist.
 - **Results**: one HTML page with the part in 3-D, the filling as an animation, curves and numbers; files for ParaView; a JSON summary.
+- **For scripts and AI agents**: every command answers in JSON, checks its input before it calculates, and answers questions about a result; also as an [MCP server](#for-ai-agents).
 
 **Fast**: a whole cycle with 300,000 cells takes 22 s on an RTX 4090 and 2.8 minutes on eight CPU cores ([Speed](docs/performance.md)).
 
 ## Can it replace commercial software?
 
-Not yet. It covers the steps above for parts of unfilled plastic. What is known about the accuracy:
+Not yet. It covers the steps above for parts of plastic, also with short fibres. What is known about the accuracy:
 
 | | Result |
 |---|---|
@@ -27,13 +29,14 @@ Not yet. It covers the steps above for parts of unfilled plastic. What is known 
 | Cavity pressure, polystyrene plate and ABS strip | 1 to 3 MPa rms at peaks of 43 to 47 MPa. Two inputs (plate) and three (strip) are not used as the paper prints them |
 | Cavity pressure, polyethylene plate with crystallisation | 4 to 5 MPa rms at peaks of 57 and 59 MPa |
 | Shrinkage, polystyrene plate, 11 conditions | error 0.12 (along the flow) and 0.16 (across) percentage points rms, measured 0.27 to 0.68 %. It falls with the packing pressure as it should, but only 50 to 60 % as much as measured |
+| Orientation of glass fibres, disk | 0.09 to 0.15 rms along the flow, where two measured disks differ by 0.05 to 0.11. Parameters from a rheometer |
 | Residual stress | right shape, but too large: the peak is 1.4 to 1.5 times (ABS) and 2.4 times (polystyrene) the measured one, the tension in the core about 3 times. An independent one-dimensional model gives the same. Part of this may be relaxation during the measurement, which is not proven |
-| Warpage of a real part | not compared with any measurement |
+| Warpage of a real part, shrinkage with fibres | not compared with any measurement |
 | Commercial software | not compared, neither accuracy nor speed |
 
 Nothing was fitted to these measurements, but they were not blind predictions either; [the comparison](docs/validation.md) lists what was chosen after seeing the data.
 
-**Missing**: fibres, inserts and two-component parts, runner networks, venting, curved cooling channels, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
+**Missing**: inserts and two-component parts, runner networks, venting, curved cooling channels, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
 
 ## Install
 
@@ -49,12 +52,24 @@ pip install -e .
 
 ```bash
 python examples/tray/make_stl.py                 # writes tray.stl
-python -m moldsolve examples/tray/case.yaml      # some seconds; the first time about 20, to compile
+moldsolve run examples/tray/case.yaml            # some seconds; the first time about 20, to compile
 ```
 
 Open `examples/tray/results/tray.html`. The grid of the example is coarse, to show the workflow; `--cell 0.25` gives 8 cells across the walls. `cooled.yaml` is the same part with cooling channels instead of a fixed wall temperature, `hdpe.yaml` the same in polyethylene.
 
-For your own part: an STL file of the part with its gate, a material file (see `data/materials/`), and a [case file](docs/case_file.md).
+For your own part, an STL file of the part with its gate:
+
+```bash
+moldsolve inspect part.stl             # size, walls, symmetry, where a gate may be, useful cell sizes
+moldsolve new part.stl                 # writes part.yaml, with null where you have to decide
+moldsolve check part.yaml              # what is wrong, or what will be calculated and how long it takes
+moldsolve run part.yaml
+moldsolve query results/part.json warpage_um --top 5
+moldsolve run part.yaml --set melt_C=230
+moldsolve compare results/part.json results/part_melt230.json
+```
+
+`moldsolve guide` explains the steps in one page, [Case file](docs/case_file.md) every entry.
 
 From Python:
 
@@ -63,15 +78,29 @@ from moldsolve.case import run
 summary = run("case.yaml", cell=0.25)
 ```
 
+## For AI agents
+
+An agent that can run commands needs only this repository: [`AGENTS.md`](AGENTS.md) and `moldsolve guide` tell it how to proceed, and what it must ask instead of inventing. Claude Code finds the skill in `.claude/skills/`. For other clients the same commands are tools over the Model Context Protocol:
+
+```bash
+pip install -e ".[mcp]"
+claude mcp add moldsolve -- "$PWD/.venv/bin/moldsolve" mcp
+```
+
+or, in the settings of another client, `{"mcpServers": {"moldsolve": {"command": "/path/to/moldsolve/.venv/bin/moldsolve", "args": ["mcp"]}}}`. Runs go on in the background, so that a client does not have to wait for them. The server reads and writes files with your rights and is meant for your own machine.
+
 ## Materials
 
-| File | Material | Source |
+They come with the program: `material: ps_678e` is enough. `moldsolve materials` lists them with what is missing.
+
+| Name | Material | Source |
 |---|---|---|
-| `ps_678e.yaml` | polystyrene Styron 678E, complete | Zoetelief et al. 1996 |
-| `hdpe_m80064.yaml` | polyethylene Sabic M80064, complete, with crystallisation; the solid is elastic | Krebelj et al. 2021 |
-| `abs_novodur_p2x.yaml` | ABS Novodur P2X, complete (p-v-T of a sister grade) | Zoetelief et al. 1996 |
-| `pc.yaml`, `pc_oq1030.yaml`, `pc_oq3820.yaml`, `ps.yaml`, `pmma.yaml` | polycarbonate, polystyrene, PMMA, **incomplete**: no full set for a filling and packing run | several |
-| `steel_stavax.yaml`, `water.yaml` | mould steel, coolant | supplier, textbook |
+| `ps_678e` | polystyrene Styron 678E, complete | Zoetelief et al. 1996 |
+| `hdpe_m80064` | polyethylene Sabic M80064, complete, with crystallisation; the solid is elastic | Krebelj et al. 2021 |
+| `abs_novodur_p2x` | ABS Novodur P2X, complete (p-v-T of a sister grade) | Zoetelief et al. 1996 |
+| `pmma` | PMMA, values of **two grades**, partly second-hand; the solid is elastic | several |
+| `pc`, `pc_oq1030`, `pc_oq3820`, `ps` | polycarbonate, polystyrene, **incomplete**: no run possible | several |
+| `steel_stavax`, `water` | mould steel, coolant | supplier, textbook |
 
 Every value has its source in the file; what was not found is `null`. Cross-WLF and Tait coefficients from a data sheet can be entered directly.
 

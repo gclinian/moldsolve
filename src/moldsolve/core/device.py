@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import warp as wp
 
-wp.config.quiet = True
+wp.config.log_level = wp.LOG_WARNING         # no list of devices and modules on standard output
 CHUNK = 1500            # fewest items worth a thread of their own
 
 

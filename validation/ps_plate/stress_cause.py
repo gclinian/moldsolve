@@ -31,7 +31,7 @@ def table(name):
 
 class Specimen:
     def __init__(self, material, pressures, sensors, x, contact, **cond):
-        self.m, self.cond, self.contact = Polymer(ROOT / "data/materials" / material), cond, contact
+        self.m, self.cond, self.contact = Polymer(material), cond, contact
         lit, (a, b) = table(pressures), sensors
         share = (x - a[1]) / (b[1] - a[1])
         ends = lambda k: (np.r_[0, 0.99, 1.2, lit[k][0], 99], np.r_[0, 5, lit[k][1][0], lit[k][1], lit[k][1][-1] if lit[k][0][-1] > 25 else 0])

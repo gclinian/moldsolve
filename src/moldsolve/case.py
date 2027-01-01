@@ -1,11 +1,10 @@
 """One injection-moulding run from a YAML file: STL geometry, mould temperature, filling, packing, ejection and warpage; results as JSON, VTK and a web page.
 
-    python -m moldsolve case.yaml [--cell 0.5] [--output DIR] [--device cuda:0] [--no-warp | --warp-only]
-
-See examples/ for a commented file. Lengths in the file are millimetres, temperatures degrees Celsius, pressures MPa.
+What a file may contain is in schema.py, and examples/ has commented ones. Lengths in the file are millimetres, temperatures degrees Celsius, pressures MPa.
 """
 from __future__ import annotations
 
+import copy
 import json
 import time
 from functools import partial
@@ -14,99 +13,154 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from . import crystal, report, results, shape, vtk
+from . import composite, crystal, fibre, query, report, results, shape, vtk
 from .grid import Spacing
-from .materials import load_yaml, table_value, thermal
+from .materials import find, load_yaml, overview, table_value, thermal
 from .mould import Channel, build, pipe_film
 from .pvt import tait_from_yaml
 from .results import PackResult
+from .schema import CASE, CHANNEL, GATE, REGION, CaseError, completed, problems
 from .viscoelastic import solid_from_yaml
 
-REQUIRED = object()
-KEYS = {        # name: default
-    "name": None, "stl": REQUIRED, "stl_unit_mm": 1.0, "cell_mm": REQUIRED, "symmetry_mm": {}, "gate": None, "gates": None, "cut_off": None, "material": REQUIRED,
-    "melt_C": REQUIRED, "wall_C": None, "cooling": None, "h_wall": REQUIRED, "room_C": 23.0, "wall_regions": [], "flow_cm3_s": None, "fill_time_s": None, "pressure_limit_MPa": None, "switch_over": None, "pack_MPa": REQUIRED, "eject_s": REQUIRED,
-    "mould_compliance_um_per_MPa": 0.0, "numerics": {}, "output": "results",
-}
-COOLING = {"block_mm": REQUIRED, "steel": REQUIRED, "coolant": None, "channels": REQUIRED, "open_s": REQUIRED, "h_air": 10.0, "air_C": 23.0, "largest_cell_mm": 2.0}
-CHANNEL = {"along": REQUIRED, "at_mm": REQUIRED, "diameter_mm": REQUIRED, "coolant_C": REQUIRED, "flow_l_min": None, "h_film": None}
-GATE = {"box": None, "centre": None, "radius": None, "stl": None, "opens_s": 0.0, "opens_when_reached": False, "closes_s": None}
-SWITCH = {"filled": None, "pressure_MPa": None, "time_s": None}
-NUMERICS = {"elastic": "warp", "dt_max": 0.1, "eta_max": 1e8, "eta_solid": 1e9, "ramp_s": 0.05}
+
+def changed(doc: dict, change: dict) -> dict:
+    """A copy of a case with other values, e.g. {"melt_C": 230, "switch_over.filled": 0.98, "gates[1].opens_s": 0.4}. None takes an entry out."""
+    doc = copy.deepcopy(doc)
+    for where, v in change.items():
+        *way, last = [int(x) if x.isdigit() else x for x in where.replace("[", ".").replace("]", "").split(".")]
+        at = doc
+        try:
+            for k in way:
+                if isinstance(k, int) != isinstance(at, list):
+                    raise TypeError
+                if isinstance(at, dict) and at.get(k) is None:
+                    at[k] = {}
+                at = at[k]
+            at[last] = v
+        except (KeyError, IndexError, TypeError):
+            raise CaseError([{"at": where, "problem": "cannot be set: there is no such place in the case"}]) from None
+    return doc
 
 
-def _fill_in(given, defaults, where):
-    unknown = set(given) - set(defaults)
-    if unknown:
-        raise ValueError(f"{where}: unknown entries {sorted(unknown)}; known are {sorted(defaults)}")
-    missing = [k for k, d in defaults.items() if d is REQUIRED and k not in given]
-    if missing:
-        raise ValueError(f"{where}: missing {missing}")
-    return {k: given.get(k, d) for k, d in defaults.items()}
-
-
-def load_case(path, output=None) -> dict:
-    """Read and check a case. output: directory for the results instead of the one in the file."""
+def load_case(path, output=None, change: dict | None = None) -> dict:
+    """Read and check a case; all problems are reported together, as a CaseError. output: directory for the results instead of the one in the file. change: see `changed`."""
     path = Path(path)
-    c = _fill_in(yaml.safe_load(path.read_text()), KEYS, str(path))
-    c["numerics"] = _fill_in(c["numerics"], NUMERICS, f"{path}: numerics")
-    if (c["flow_cm3_s"] is None) == (c["fill_time_s"] is None):
-        raise ValueError(f"{path}: give either flow_cm3_s or fill_time_s")
-    if (c["wall_C"] is None) == (c["cooling"] is None):
-        raise ValueError(f"{path}: give either wall_C (mould wall at a fixed temperature) or cooling (mould with channels)")
-    if (c["gate"] is None) == (c["gates"] is None):
-        raise ValueError(f"{path}: give either gate or gates")
-    c["gates"] = [_fill_in(x, GATE, f"{path}: gate {i + 1}") for i, x in enumerate(c["gates"] or [c["gate"]])]
-    if not any(x["opens_s"] == 0 and not x["opens_when_reached"] for x in c["gates"]):
-        raise ValueError(f"{path}: at least one gate must be open from the start")
-    if c["switch_over"] is not None:
-        c["switch_over"] = _fill_in(c["switch_over"], SWITCH, f"{path}: switch_over")
+    text = path.read_text()
+    try:
+        given = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise CaseError([{"at": "", "problem": f"{path} is not valid YAML: {e}"}]) from None
+    if not isinstance(given, dict):
+        raise CaseError([{"at": "", "problem": f"{path} is not a case file: it must consist of entries like `melt_C: 220`"}])
+    if change:
+        given = changed(given, change)
+        text += "".join(["\n# Changed for this run:\n", *(f"#   {k}: {json.dumps(v)}\n" for k, v in change.items())])
+    found = problems(given, CASE)
+    wrong = {x["at"].split(".")[0].split("[")[0] for x in found}
+    sound = lambda *names: not wrong & set(names)
+    say = lambda at, text: found.append({"at": at, "problem": text})
+    has = lambda k: given.get(k) is not None
+    c = completed(given, CASE)
+    for a, b, more in (("gate", "gates", ""), ("wall_C", "cooling", ": a wall at a fixed temperature, or a mould with channels"), ("flow_cm3_s", "fill_time_s", "")):
+        if sound(a, b) and has(a) == has(b):
+            say("", f"give either {a} or {b}{more}; {'both are' if has(a) else 'neither is'} given")
+    each = lambda k: c[k] if isinstance(c[k], list) else [c[k]] if c[k] else []
+    regions = []                                                    # every region with its place in the file
+    if sound("gate", "gates"):
+        names = ["gate"] if has("gate") else [f"gates[{i}]" for i in range(len(each("gates")))]
+        c["gates"] = [completed(x, GATE) | {"at": n} for x, n in zip([c["gate"]] if has("gate") else each("gates"), names)]
+        regions += c["gates"]
+        if c["gates"] and not any(x["opens_s"] == 0 and not x["opens_when_reached"] for x in c["gates"]):
+            say("gates", "at least one gate must be open from the start")
+    if sound("cut_off"):
+        c["cut_off"] = [x | {"at": "cut_off" if isinstance(c["cut_off"], dict) else f"cut_off[{i}]"} for i, x in enumerate(each("cut_off"))]
+        regions += c["cut_off"]
+    if sound("wall_regions"):
+        c["wall_regions"] = [x | {"at": f"wall_regions[{i}]"} for i, x in enumerate(each("wall_regions"))]
+        regions += c["wall_regions"]
+    for r in regions:
+        kind = {k for k in REGION if r.get(k) is not None}
+        if kind not in ({"box"}, {"centre", "radius"}, {"stl"}):
+            say(r["at"], "give either `box: [[x, y, z], [x, y, z]]`, or `centre` and `radius`, in mm, or `stl`")
+        elif kind == {"box"} and any(a > b for a, b in zip(*r["box"])):
+            say(f"{r['at']}.box", "the first corner must be the lower one in x, y and z")
+    if sound("numerics"):
+        c["numerics"] = completed(c["numerics"], CASE["properties"]["numerics"])
+    if has("switch_over") and sound("switch_over"):
+        c["switch_over"] = completed(c["switch_over"], CASE["properties"]["switch_over"])
         if all(x is None for x in c["switch_over"].values()):
-            raise ValueError(f"{path}: switch_over needs at least one of {sorted(SWITCH)}")
-    if np.ndim(c["flow_cm3_s"]):
-        x = np.array(c["flow_cm3_s"], float)
-        if x.ndim != 2 or x.shape[1] != 2 or (np.diff(x[:, 0]) < 0).any() or (x[:, 1] <= 0).any():
-            raise ValueError(f"{path}: flow_cm3_s is either one value or rows [filled fraction, cm3/s] in order of the fraction")
-    if c["cooling"]:
-        q = c["cooling"] = _fill_in(c["cooling"], COOLING, f"{path}: cooling")
-        q["channels"] = [_fill_in(x, CHANNEL, f"{path}: cooling: channel {i + 1}") for i, x in enumerate(q["channels"])]
+            say("switch_over", f"needs at least one of {sorted(c['switch_over'])}")
+    rows = lambda k: np.array(c[k], float) if isinstance(c[k], list) and sound(k) else None
+    x = rows("flow_cm3_s")
+    if x is not None and ((np.diff(x[:, 0]) < 0).any() or (x[:, 1] <= 0).any()):
+        say("flow_cm3_s", "is either one value or rows [filled fraction, cm3/s] in order of the fraction, with flow rates above 0")
+    x = rows("h_wall")
+    if x is not None and ((np.diff(x[:, 0]) <= 0).any() or (x[:, 1] <= 0).any()):
+        say("h_wall", "h_wall is either one value in W/m2K or rows [MPa, W/m2K] in order of the pressure")
+    x = rows("pack_MPa")
+    if x is not None and ((np.diff(x[:, 0]) < 0).any() or x[0, 0] != 0):
+        say("pack_MPa", "needs rows [seconds after filling, MPa] in order of time, starting at 0")
+    if has("fill_time_s") and sound("fill_time_s", "eject_s") and c["eject_s"] <= c["fill_time_s"]:
+        say("eject_s", f"counts from the start of injection, so it must be later than the end of filling at {c['fill_time_s']:g} s")
+
+    def file(where, name, kind=None):
+        """The path of a file named in the case. kind: what a material file is for."""
+        try:
+            f = find(name, path.parent) if kind else path.parent / name
+            if not f.is_file():
+                raise FileNotFoundError(f"there is no file {f}")
+            if kind and (is_ := overview(f))["use"] != kind:
+                say(where, f"{name} is the file of a {is_['use']}, not of a {kind}")
+            elif kind == "plastic" and "missing_for_a_run" in is_:
+                say(where, f"{name} has no data for a run; missing: {', '.join(is_['missing_for_a_run'])}")
+            return f
+        except (OSError, KeyError, TypeError, AttributeError, yaml.YAMLError) as e:
+            say(where, e.args[0] if isinstance(e, FileNotFoundError) and len(e.args) == 1 else f"{name} cannot be read: {type(e).__name__} {e}")
+
+    if has("cooling") and sound("cooling"):
+        q = c["cooling"] = completed(c["cooling"], CASE["properties"]["cooling"])
+        q["channels"] = [completed(x, CHANNEL) for x in q["channels"]]
         for i, x in enumerate(q["channels"]):
             if (x["flow_l_min"] is None) == (x["h_film"] is None) or (x["flow_l_min"] and not q["coolant"]):
-                raise ValueError(f"{path}: cooling: channel {i + 1}: give either flow_l_min (and the coolant's material file) or h_film")
+                say(f"cooling.channels[{i}]", "give either flow_l_min (and `coolant`, its material file) or h_film")
         for k in ("steel", "coolant"):
-            q[k] = q[k] and path.parent / q[k]
-    if np.ndim(c["h_wall"]):
-        x = np.array(c["h_wall"], float)
-        if x.ndim != 2 or x.shape[1] != 2 or len(x) < 2 or (np.diff(x[:, 0]) <= 0).any() or (x[:, 1] <= 0).any():
-            raise ValueError(f"{path}: h_wall is either one value in W/m2K or rows [MPa, W/m2K] in order of the pressure")
-    t = [row[0] for row in c["pack_MPa"]]
-    if t != sorted(t) or t[0] != 0:
-        raise ValueError(f"{path}: pack_MPa needs rows [seconds after filling, MPa] in order of time, starting at 0")
-    c["name"], c["text"] = c["name"] or path.stem, path.read_text()
-    for k in ("material", "output"):
-        c[k] = path.parent / c[k]
-    c["stl"] = [path.parent / x for x in ([c["stl"]] if isinstance(c["stl"], str) else c["stl"])]
-    for r in [*c["gates"], *c["wall_regions"], *([c["cut_off"]] if isinstance(c["cut_off"], dict) else c["cut_off"] or [])]:
-        if r.get("stl"):
-            r["stl"] = path.parent / r["stl"]
-    if output is not None:
-        c["output"] = Path(output)
+            q[k] = q[k] and file(f"cooling.{k}", q[k], k)
+    if has("material") and sound("material"):
+        c["material"] = file("material", c["material"], "plastic")
+        about = overview(c["material"]) if c["material"] else {}
+        T = about.get("solid_below_C")
+        if about.get("fibres") and sound("numerics") and c["numerics"]["elastic"] != "warp":
+            say("numerics.elastic", "only warp can take fibres into account")
+        if T is not None and sound("material", "melt_C", "wall_C") and has("melt_C"):
+            if not c["melt_C"] > T:
+                say("melt_C", f"the melt must be above the solidification temperature, {T:.0f} C")
+            if has("wall_C") and not c["wall_C"] < T:
+                say("wall_C", f"the wall must be below the solidification temperature, {T:.0f} C")
+    if has("stl") and sound("stl"):
+        c["stl"] = [file("stl", x) for x in ([c["stl"]] if isinstance(c["stl"], str) else c["stl"])]
+    for r in regions:
+        if isinstance(r.get("stl"), str):
+            r["stl"] = file(f"{r['at']}.stl", r["stl"])
+    if found:
+        raise CaseError(found)
+    c["name"], c["text"], c["given"] = c["name"] or path.stem, text, given
+    c["output"] = path.parent / c["output"] if output is None else Path(output)
     return c
 
 
-def _region(v: shape.Voxels, r: dict, what: str, unit=1e-3):
-    given = {k for k in ("box", "centre", "radius", "stl") if r.get(k) is not None}
-    if given == {"box"}:
+def _region(v: shape.Voxels, r: dict, unit=1e-3):
+    """Cells of the part in a region of the case file."""
+    if r.get("box") is not None:
         m = v.select(box=np.array(r["box"], float) * 1e-3)
-    elif given == {"centre", "radius"}:
-        m = v.select(sphere=(np.array(r["centre"], float) * 1e-3, float(r["radius"]) * 1e-3))
-    elif given == {"stl"}:
+    elif r.get("stl") is not None:
         m = shape.winding(shape.read_stl(r["stl"], unit), *v.centres()) > 0
     else:
-        raise ValueError(f"{what}: give either `box: [[x, y, z], [x, y, z]]`, or `centre` and `radius`, in mm, or `stl`")
+        m = v.select(sphere=(np.array(r["centre"], float) * 1e-3, float(r["radius"]) * 1e-3))
     m = m & v.part
     if not m.any():
-        raise ValueError(f"{what}: no cell of the part lies there")
+        lo, hi = 1e3 * v.origin, 1e3 * (v.origin + np.array(v.part.shape) * v.g[:3])
+        mm = lambda a: "[" + ", ".join(f"{x:.4g}" for x in a) + "]"
+        raise CaseError([{"at": r["at"], "problem": f"no cell of the part has its centre there. The modelled part reaches from {mm(lo)} to {mm(hi)} mm, in cells of {mm(1e3 * np.array(v.g[:3]))} mm"}])
     return m
 
 
@@ -116,7 +170,7 @@ def mesh(c: dict):
     unit = c["stl_unit_mm"] * 1e-3
     v = shape.voxelise(np.concatenate([shape.read_stl(f, unit) for f in c["stl"]]), np.array(c["cell_mm"], float) * 1e-3, {"xyz".index(k): float(x) * 1e-3 for k, x in c["symmetry_mm"].items()})
     remarks, (label, n) = [], ndimage.label(v.part)
-    gate = np.logical_or.reduce([_region(v, x, f"gate {i + 1}", unit) for i, x in enumerate(c["gates"])])
+    gate = np.logical_or.reduce([_region(v, x, unit) for x in c["gates"]])
     if n > 1:                                                       # cells that touch only along an edge do not exchange melt
         size, home = np.bincount(label.ravel())[1:], np.unique(label[gate])
         lost = 1 - size[home - 1].sum() / size.sum()
@@ -124,8 +178,8 @@ def mesh(c: dict):
             raise ValueError(f"on this grid the part falls into {n} separate pieces ({lost:.1%} of it cannot be reached from the gate): use smaller cells")
         v, remarks = v._replace(part=label == home[0]), [f"{lost:.2%} of the volume was cut off by the grid and left out"]
     part = v.part.copy()
-    for r in [c["cut_off"]] if isinstance(c["cut_off"], dict) else c["cut_off"] or []:
-        part &= ~_region(v, r, "cut_off", unit)
+    for r in c["cut_off"]:
+        part &= ~_region(v, r, unit)
     across = shape.cells_across(v.part, v.g)
     thin, at_gate = int(np.percentile(across[v.part], 5)), int(across[gate].min())
     if thin < 4:
@@ -137,12 +191,11 @@ def mesh(c: dict):
     return v, gate, part, remarks
 
 
-def mould(c: dict, v: shape.Voxels, doc, eos, log=print, device=None):
-    """Periodic temperature of the mould of a case: the mould, its cycle, a summary and remarks."""
-    from .core.mould import run_cycles
+def tool(c: dict, v: shape.Voxels, eos):
+    """The mould of a case with its channels, the mean temperature of the coolant, and remarks."""
     q, C0, remarks = c["cooling"], 273.15, []
     steel, water = load_yaml(q["steel"]), load_yaml(q["coolant"]) if q["coolant"] else None
-    channels, lines = [], []
+    channels = []
     for x in q["channels"]:
         T, d = x["coolant_C"] + C0, x["diameter_mm"] * 1e-3
         h = x["h_film"] or pipe_film(x["flow_l_min"] / 6e4, d, k=table_value(water, "k", T), nu=table_value(water, "viscosity", T) / table_value(water, "density", T), Pr=table_value(water, "Pr", T))
@@ -150,11 +203,18 @@ def mould(c: dict, v: shape.Voxels, doc, eos, log=print, device=None):
             channels.append(Channel("xyz".index(x["along"]), tuple(float(a) for a in at), d, float(h), T))
         if q["largest_cell_mm"] > x["diameter_mm"] / 4:
             remarks.append(f"the mould cells may be as large as {q['largest_cell_mm']:g} mm, more than a quarter of the channel diameter of {x['diameter_mm']:g} mm: the wall temperature is less certain")
-    T_cool, T_melt = float(np.mean([x.T for x in channels])), c["melt_C"] + C0
-    if not max(x.T for x in channels) < eos.b5 < T_melt:
-        raise ValueError(f"the melt must be above and the coolant below the solidification temperature, {eos.b5 - C0:.0f} C")
+    T_cool = float(np.mean([x.T for x in channels]))
+    if not max(x.T for x in channels) < eos.b5:
+        raise CaseError([{"at": "cooling.channels", "problem": f"the coolant must be below the solidification temperature, {eos.b5 - C0:.0f} C"}])
     m = build(v.part, v.g, v.origin, np.array(q["block_mm"], float).T.ravel() * 1e-3, channels, k=table_value(steel, "k", T_cool), rhocp=table_value(steel, "density", T_cool) * table_value(steel, "cp", T_cool),
               h_air=q["h_air"], T_air=q["air_C"] + C0, largest=q["largest_cell_mm"] * 1e-3)
+    return m, T_cool, remarks
+
+
+def mould(c: dict, v: shape.Voxels, doc, eos, log=print, device=None):
+    """Periodic temperature of the mould of a case: the mould, its cycle, a summary and remarks."""
+    from .core.mould import run_cycles
+    (m, T_cool, remarks), q, C0, T_melt = tool(c, v, eos), c["cooling"], 273.15, c["melt_C"] + 273.15
     # The mould sees a part with constant heat capacity, chosen so that the heat from melt to coolant temperature is right, crystallisation included.
     (k, cp), T, model = thermal(doc, eos.b5), np.linspace(T_cool, T_melt, 2001), crystal.from_yaml(doc)
     if model:
@@ -172,7 +232,7 @@ def mould(c: dict, v: shape.Voxels, doc, eos, log=print, device=None):
         remarks.append(f"the mould gives off {y.heat_out / y.heat_in:.3f} times the heat it takes up per cycle: not quite periodic")
     peak = int(seen.mean(1).argmax())
     at = lambda i: {"min": float(seen[i].min()), "mean": float(seen[i].mean()), "max": float(seen[i].max())}
-    info = {"grid": list(m.kind.shape), "film_W_m2K": sorted({x.h for x in channels}), "cycles": len(y.drift), "drift_K": y.drift[-1], "heat_per_cycle_J": share * y.heat_in, "heat_out_J": share * y.heat_out,
+    info = {"grid": list(m.kind.shape), "film_W_m2K": sorted({x.h for x in m.channels}), "cycles": len(y.drift), "drift_K": y.drift[-1], "heat_per_cycle_J": share * y.heat_in, "heat_out_J": share * y.heat_out,
             "surface_peak_C": at(peak), "surface_at_ejection_C": at(-1), "steel_at_start_C": [float(np.nanmin(y.T_start) - C0), float(np.nanmax(y.T_start) - C0)]}
     log(f"  {info['heat_per_cycle_J']:.4g} J per cycle; surface: mean {info['surface_peak_C']['mean']:.1f} C and hottest spot {info['surface_peak_C']['max']:.1f} C at its peak, "
         f"{info['surface_at_ejection_C']['mean']:.1f} C and {info['surface_at_ejection_C']['max']:.1f} C at ejection")
@@ -183,10 +243,8 @@ def _wall_temperature(c, v, cycle, num):
     """Temperature of the mould next to every cell, in K: a number, or a function of the time that gives it per numbered cell. Regions with a temperature of their own (hot runners)
     come on top of the calculated or given one."""
     C0, unit, own = 273.15, c["stl_unit_mm"] * 1e-3, []
-    for i, r in enumerate(c["wall_regions"]):
-        if "wall_C" not in r:
-            raise ValueError(f"wall region {i + 1}: wall_C is missing")
-        own.append((num.index[_region(v, r, f"wall region {i + 1}", unit)], float(r["wall_C"]) + C0))
+    for r in c["wall_regions"]:
+        own.append((num.index[_region(v, r, unit)], float(r["wall_C"]) + C0))
     if not cycle and not own:
         return c["wall_C"] + C0
     at = num.index[cycle.skin] if cycle else None
@@ -218,27 +276,33 @@ def _valves(c, v, F, t_fill=None):
     return which
 
 
-def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, log=partial(print, flush=True)) -> dict:
+def run(path, *, cell=None, change=None, warp=True, output=None, device=None, threads=None, log=partial(print, flush=True)) -> dict:
+    """One run; returns its summary, which is also in <name>.json. cell: mm, instead of cell_mm in the file. change: other entries, see `changed`. warp=False: stop before the elastic step."""
     from .core import law
     from .core.device import Device
     from .core.fill import Filling
     from .core.pack import Packing
-    c = load_case(path, output)
-    if cell is not None:
-        c["cell_mm"] = cell
+    c = load_case(path, output, (change or {}) | ({} if cell is None else {"cell_mm": cell}))
     v, gate, part, remarks = mesh(c)
     cavity, g, num, C0 = v.part, v.g, c["numerics"], 273.15
     share = 2 ** sum(g.sym)                                         # the model is one part in `share`
     log(f"{c['name']}: {cavity.sum()} cells in a grid of {' x '.join(map(str, cavity.shape))}, {g.dx * 1e3:.3g} x {g.dy * 1e3:.3g} x {g.dz * 1e3:.3g} mm, volume {share * cavity.sum() * g.vol * 1e6:.4g} cm3")
+    doc = load_yaml(c["material"])
+    if doc.get("caution"):
+        remarks.append(f"material file: {doc['caution']}")
     for r in remarks:
         log("  note:", r)
-    doc = load_yaml(c["material"])
-    eos, glass, crystals = tait_from_yaml(doc), solid_from_yaml(doc), crystal.from_yaml(doc)
-    if glass is None:
+    eos, glass, crystals, fibres = tait_from_yaml(doc), solid_from_yaml(doc), crystal.from_yaml(doc), fibre.from_yaml(doc)
+    if fibres:
+        remarks.append("fibres: taken to point everywhere where the melt enters, which a real gate does not guarantee, and not to change the flow. The plastic is elastic from the moment it sets")
+        log("  note:", remarks[-1])
+    if glass is None and fibres:
+        remarks.append(f"the material file lacks {', '.join(composite.lacking(doc))}: warpage is not calculated")
+    elif glass is None:
         remarks.append("the material file has neither relaxation data nor E and nu: solidified plastic is a very viscous fluid in the mould, and warpage is not calculated")
-    elif "glass" not in doc:
+    elif "glass" not in doc and not fibres:
         remarks.append("the material file has no relaxation data: the plastic is elastic from the moment it sets, so stress that would relax just below that temperature stays in")
-    if glass is None or "glass" not in doc:
+    if glass is None or ("glass" not in doc and not fibres):
         log("  note:", remarks[-1])
     k, cp = thermal(doc, eos.b5)
     T_melt, T_room = c["melt_C"] + C0, c["room_C"] + C0
@@ -255,11 +319,9 @@ def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, l
         coolant = np.array([np.nan, np.nan] + [x.T for x in m.channels])
         fields = {"start_C": cycle.T_start, "mean_C": cycle.T_mean}
         vtk.write_vtr(f"{base}_tool.vtr", [1e3 * e for e in m.edges], {n: np.where(np.isnan(a), coolant[m.kind], a) - C0 for n, a in fields.items()} | {"kind": m.kind})
-    elif not T_melt > eos.b5 > c["wall_C"] + C0:
-        raise ValueError(f"the melt must be above and the wall below the solidification temperature, {eos.b5 - C0:.0f} C")
     t_mould = time.time()
-    F = Filling(cavity, [_region(v, x, f"gate {i + 1}", c["stl_unit_mm"] * 1e-3) for i, x in enumerate(c["gates"])], g.sym, g[:3], lambda d: law.from_yaml(d, doc), T_melt=T_melt, T_wall=0.0, k=k,
-                rhocp=float((cp[0] if crystals else cp)(T_melt)) / float(eos.v(2e7, T_melt)), cp=cp, h_wall=[[1e6 * p, h] for p, h in c["h_wall"]] if np.ndim(c["h_wall"]) else c["h_wall"], crystals=crystals, device=dev)
+    F = Filling(cavity, [_region(v, x, c["stl_unit_mm"] * 1e-3) for x in c["gates"]], g.sym, g[:3], lambda d: law.from_yaml(d, doc), T_melt=T_melt, T_wall=0.0, k=k,
+                rhocp=float((cp[0] if crystals else cp)(T_melt)) / float(eos.v(2e7, T_melt)), cp=cp, h_wall=[[1e6 * p, h] for p, h in c["h_wall"]] if np.ndim(c["h_wall"]) else c["h_wall"], crystals=crystals, fibres=fibres, device=dev)
     wall = F.T_wall = _wall_temperature(c, v, cycle, F.num)
     show = lambda *n: (lambda s, d: log(f"  {s:5d}  " + "  ".join(f"{q} {d[q]:.4g}" for q in n)))
     log(f"filling on {dev.name}")
@@ -292,7 +354,7 @@ def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, l
     velocity = np.where(cavity[..., None], box(fr.speed), 0.0)
     traps = [t for t in results.air_traps(cavity, nan(fr.fill_time), g, v.origin)]
     clamp = share // (2 if g.sym[4] or g.sym[5] else 1)             # a plane of symmetry normal to z does not add area
-    out = {"name": c["name"], "device": dev.name, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
+    out = {"name": c["name"], "case": c["given"], "device": dev.name, "grid": list(cavity.shape), "cell_mm": [1e3 * float(a) for a in g[:3]], "cells": int(cavity.sum()), "modelled_fraction": 1 / share, "voxel_volume_ratio": None if np.isnan(v.fit) else v.fit,
            "status": fr.status, "filled": float(hf["fraction"][-1]), "fill_time_s": t_fill, "switch_over_s": F.t_switch, "pressure_at_95pct_filled_MPa": float(np.interp(0.95, hf["fraction"], hf["p_gate"]) / 1e6),
            "injection_pressure_max_MPa": float(hf["p_gate"].max() / 1e6), "coldest_during_filling_C": float(hf["T_min"].min() - C0), "shear_rate_max_1_s": float(hf["rate_max"].max()),
            "shear_stress_99_9pct_MPa": float(np.nanpercentile(nan(fr.peak_stress), 99.9) / 1e6), "air_traps": [{"at_mm": [1e3 * x for x in t.at], "closes_s": t.time} for t in traps[:20]]}
@@ -300,6 +362,13 @@ def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, l
     cells = {"fill_time_s": nan(fr.fill_time), "front_temperature_C": nan(fr.T_front) - C0, "shear_rate_max_1_s": nan(fr.peak_rate), "shear_stress_max_MPa": nan(fr.peak_stress) / 1e6, "weld_line_meeting_angle_deg": angle,
              "wall_thickness_mm": np.where(cavity, results.thickness(cavity, g), np.nan) * 1e3}
     out["weld_line_cells"] = int(np.isfinite(angle).sum())
+    if fibres:
+        turned = np.asarray(box(F.A.numpy()), float)
+        ways = np.full(cavity.shape, np.nan)
+        ways[cavity] = np.linalg.eigvalsh(fibre.matrix(turned[cavity]))[:, -1]
+        cells |= {"fibre_alignment": ways} | {f"fibres_along_{a}": nan(F.A.numpy()[:, i]) for i, a in enumerate("xyz")}
+        mix = composite.from_yaml(doc)
+        out["fibres"] = {"share_of_volume": mix and mix.share} | {a: float(turned[part][:, i].mean()) for i, a in enumerate("xyz")}
     history = {"fill": {q: hf[q] for q in ("t", "fraction", "p_gate", "flow")} | {"clamp_force_kN": clamp * hf["opening_force"] / 1e3, "T_max_C": hf["T_max"] - C0}}
     failed, steps = [int(hf["failed"].sum())], len(hf["t"])
     from .warpage import voxel_mesh
@@ -355,7 +424,7 @@ def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, l
         cells["mould_surface_C"][cycle.skin] = cycle.at_skin.mean(0) - C0
     write()
     out["wall_time_s"] = {"mould": t_mould - t0, "fill": t1 - t_mould, "pack": t2 - t1}
-    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | (dict(crystallised=pr.crystallised) if crystals else {})
+    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | (dict(crystallised=pr.crystallised) if crystals else {}) | (dict(fibres=turned) if fibres else {})
     if warp and glass is not None:
         view |= {"part": part, "warped": _eject(c, doc, state, out, log, dev)}
     elif glass is not None:
@@ -363,11 +432,13 @@ def run(path, *, cell=None, warp=True, output=None, device=None, threads=None, l
     return _report(c, out, log, view)
 
 
-def finish(path, *, output=None, device=None, threads=None, log=partial(print, flush=True)) -> dict:
+def finish(path, *, change=None, output=None, device=None, threads=None, log=partial(print, flush=True)) -> dict:
     """The elastic step for a run that was made with warp=False."""
     from .core.device import Device
-    c = load_case(path, output)
+    c = load_case(path, output, change)
     base = c["output"] / c["name"]
+    if not Path(f"{base}_state.npz").is_file():
+        raise FileNotFoundError(f"{base}_state.npz is missing: run the case with --no-warp first")
     out = json.loads(Path(f"{base}.json").read_text())
     with np.load(f"{base}_state.npz") as f:
         s = dict(f)
@@ -380,12 +451,15 @@ def finish(path, *, output=None, device=None, threads=None, log=partial(print, f
 
 def _eject(c, doc, state, out, log, dev):
     """Free shrinkage and warpage after ejection; adds its numbers to `out`, writes the part, and returns what the web page shows of it."""
-    from .warpage import form_error, release
+    from .warpage import form_error, release, release_with_fibres
     how = c["numerics"]["elastic"]
     log("ejection and warpage")
     t0, g, part, T_room, eos = time.time(), Spacing(*(float(h) for h in state["spacing"]), tuple(bool(b) for b in state["sym"])), state["part"], c["room_C"] + 273.15, tait_from_yaml(doc)
-    w = release(part, g, PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised")), eos,
-                solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, **({"device": dev} if how == "warp" else {}))
+    packed = PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised"))
+    if "fibres" in state:
+        w = release_with_fibres(part, g, packed, eos, composite.from_yaml(doc), state["fibres"], T_room, give=float(state["give"]), device=dev)
+    else:
+        w = release(part, g, packed, eos, solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, **({"device": dev} if how == "warp" else {}))
     s, left, weight = form_error(w, g)
     size = np.linalg.norm(left, axis=1)
     dev = w.stress - np.trace(w.stress, axis1=1, axis2=2)[:, None, None] / 3 * np.eye(3)
@@ -400,11 +474,14 @@ def _eject(c, doc, state, out, log, dev):
 def _report(c, out, log, view):
     base = c["output"] / c["name"]
     report.write(f"{base}.html", out, **view, case_text=c["text"])
+    query.save(f"{base}_fields.npz", **view)
+    done = [".html", ".json", "_fields.npz", "_mould.vtu"] + (["_part.vtu"] if "warp" in out["wall_time_s"] else ["_state.npz"] if Path(f"{base}_state.npz").exists() else []) + ["_tool.vtr"] * ("mould" in out)
+    out["files"] = [f"{base}{e}" for e in done]
     Path(f"{base}.json").write_text(json.dumps(out, indent=1, default=lambda o: np.round(np.asarray(o, float), 9).tolist()))
     for n, x in out.items():
-        if n not in ("history", "remarks", "name", "mould", "air_traps"):
+        if n not in ("history", "remarks", "name", "case", "mould", "air_traps", "files"):
             log(f"  {n}: {x if not isinstance(x, float) else format(x, '.5g')}")
     for r in out["remarks"]:
         log("  note:", r)
-    log("  written:", ", ".join(f"{base}{e}" for e in [".html", ".json", "_mould.vtu"] + (["_part.vtu"] if "warp" in out["wall_time_s"] else ["_state.npz"] if Path(f"{base}_state.npz").exists() else []) + ["_tool.vtr"] * ("mould" in out)))
+    log("  written:", ", ".join(out["files"]))
     return out

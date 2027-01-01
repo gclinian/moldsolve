@@ -62,8 +62,16 @@ class Elastic(NamedTuple):
 
 
 def solid_from_yaml(doc: dict):
-    """The relaxation data of the material file if it has any, else an elastic solid from Young's modulus and Poisson's ratio (E_glass, nu_glass, or E and nu) or the shear modulus G_solid, else None."""
+    """The relaxation data of the material file if it has any, else an elastic solid from Young's modulus and Poisson's ratio (E_glass, nu_glass, or E and nu) or the shear modulus G_solid, else None.
+    With fibres always elastic, with the shear modulus that the whole has when they point everywhere."""
     from .materials import has, value
+    if doc.get("fibres"):
+        from . import composite
+        mix = composite.from_yaml(doc)
+        if mix is None:
+            return None
+        E, nu = mix.average()
+        return Elastic((E / (2 * (1 + nu)),))
     if "glass" in doc:
         return glass_from_yaml(doc)
     if has(doc, "G_solid"):

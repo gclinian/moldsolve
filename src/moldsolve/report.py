@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-# key: (label, unit, what it says)
+# key: (label, unit, what it says). Values per cell; those of NODAL are at the nodes of the free part
 FIELDS = {
     "fill_time_s": ("Fill time", "s", "When the melt front passes. Lines close together: slow front."),
     "front_temperature_C": ("Melt front temperature", "°C", "Temperature of the melt when it arrives. Cold fronts make weak weld lines and flow marks."),
@@ -17,14 +17,22 @@ FIELDS = {
     "shear_stress_max_MPa": ("Highest shear stress while filling", "MPa", "Compare with the limit in the data sheet of the plastic."),
     "weld_line_meeting_angle_deg": ("Weld lines, meeting angle", "°", "Where two fronts meet. 0° is head-on and weakest; above 135° no line is reported."),
     "wall_thickness_mm": ("Wall thickness", "mm", "Shortest straight run through the wall along x, y or z."),
-    "solid_after_s": ("Solid after", "s", "Time from the start of injection until the plastic is solid. Grey: still molten when the mould opens."),
+    "solid_after_s": ("Solid after", "s", "Time from the start of injection until the plastic is solid. No value (grey): still molten when the mould opens."),
     "pressure_at_solidification_MPa": ("Pressure at solidification", "MPa", "Decides the local shrinkage: the lower, the more the plastic shrinks."),
     "crystallised_share": ("Crystallised share", "", "How much of what can crystallise has done so at ejection. Where it is low the part will go on shrinking; where it is uneven it warps."),
     "volumetric_shrinkage_percent": ("Volumetric shrinkage", "%", "Volume the plastic lacks at room temperature, compared with the cavity. Should be even."),
     "temperature_at_ejection_C": ("Temperature at ejection", "°C", "When the mould opens."),
     "missing_depth_um": ("Sink mark or void, depth", "µm", "Missing plastic through the wall as a depth: a sink mark of at most this depth, or a void inside."),
     "mould_surface_C": ("Mould surface, mean over the cycle", "°C", "Temperature of the steel next to the plastic."),
+    "fibre_alignment": ("Fibre alignment", "", "Largest share of the fibres along one direction: 0.33 they point everywhere, 1 all point the same way. The part is stiffest, and shrinks least, along them."),
+    "fibres_along_x": ("Fibres along x", "", "Share of the fibres along x, as the mean square of the cosine: 0.33 if they point everywhere, 1 if all point along x."),
+    "fibres_along_y": ("Fibres along y", "", "The same for y."),
+    "fibres_along_z": ("Fibres along z", "", "The same for z."),
     "von_mises_MPa": ("Residual stress (von Mises)", "MPa", "What stays in the free part after ejection and cooling."),
+}
+NODAL = {
+    "warpage_um": ("Warpage", "µm", "Change of shape that a mould cut larger by one factor cannot correct."),
+    "displacement_um": ("Displacement", "µm", "From the shape of the cavity to the free part at room temperature, shrinkage included."),
 }
 NUMBERS = {
     "status": ("Filling", "", None), "filled": ("Filled share of the cavity", "%", 100), "fill_time_s": ("Fill time", "s", 1), "switch_over_s": ("Switch-over to packing", "s", 1),
@@ -98,9 +106,9 @@ def write(path, out, *, cavity, spacing, sym, origin, fields, part=None, warped=
     if warped:
         mises = np.full(cavity.shape, np.nan)
         mises[part] = np.asarray(warped["von_mises"]) / 1e6
-        for k, label, text in (("warpage", "Warpage", "Change of shape that a mould cut larger by one factor cannot correct."), ("displacement", "Displacement", "From the shape of the cavity to the free part at room temperature, shrinkage included.")):
-            a = 1e6 * np.asarray(warped[k])
-            shown.append({"key": k, "kind": "node", "label": label, "unit": "µm", "help": text, **_quantised(a.T)})
+        for k, (label, unit, text) in NODAL.items():
+            k = k.removesuffix("_um")
+            shown.append({"key": k, "kind": "node", "label": label, "unit": unit, "help": text, **_quantised(1e6 * np.asarray(warped[k]).T)})
         shown.append({"key": "von_mises_MPa", "kind": "cell", "part": True, **dict(zip(("label", "unit", "help"), FIELDS["von_mises_MPa"])), **_quantised(mises[cavity])})
     numbers = [[*NUMBERS[k][:2], _number(out[k], *NUMBERS[k][1:])] for k in NUMBERS if k in out]
     data = {"name": out["name"], "line": f"{out['cells']:,} cells of {' × '.join(format(x, '.3g') for x in out['cell_mm'])} mm" + (f", 1/{round(1 / out['modelled_fraction'])} of the part modelled" if out["modelled_fraction"] < 1 else "") + f" · {out['device']} · {sum(out['wall_time_s'].values()):.3g} s",

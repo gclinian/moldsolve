@@ -1,14 +1,12 @@
 """Prony fits, E -> G conversion and the material files."""
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-from moldsolve.materials import load_yaml, value
+from moldsolve.materials import DATA, load_yaml, value
 from moldsolve.reference.quench1d import material_wlf_tf
 from moldsolve.prony import fit_positive, fit_signed, series, shear_exact, shear_quasi_elastic
 
-DATA = Path(__file__).resolve().parents[1] / "data/materials"
 TAU = 10.0 ** np.arange(-4.0, 5.0)
 
 
@@ -38,7 +36,7 @@ def test_signed_fit_recovers_a_sign_change():
 
 @pytest.mark.parametrize("name", ["ps", "pc", "pc_oq1030", "pc_oq3820"])
 def test_material_files_build(name):
-    doc = load_yaml(DATA / f"{name}.yaml")
+    doc = load_yaml(name)
     m = material_wlf_tf(doc)
     assert (np.asarray(m.G) >= 0).all() and 3e8 < float(np.sum(m.G)) < 2e9
     assert float(m.alpha_l) > float(m.alpha_g) > 0
@@ -49,4 +47,4 @@ def test_every_number_has_a_source_and_null_raises():
         for k, v in load_yaml(f)["params"].items():
             assert (v["value"] is None) == (v["source"] is None), f"{f.name}:{k}"
     with pytest.raises(KeyError):
-        value(load_yaml(DATA / "pmma.yaml"), "WLF_C1")
+        value(load_yaml("pmma"), "WLF_C1")

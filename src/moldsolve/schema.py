@@ -1,0 +1,197 @@
+"""What a case file may contain, in one place: the checks, the defaults and the JSON Schema all come from here. Also the meaning of every number in a summary."""
+from __future__ import annotations
+
+import difflib
+
+REQUIRED = object()
+
+
+class CaseError(ValueError):
+    """A case that cannot run as it is. problems: all of them, each with the entry it is about."""
+
+    def __init__(self, problems: list[dict]):
+        self.problems = problems
+        super().__init__("; ".join(f"{p['at']}: {p['problem']}" if p["at"] else p["problem"] for p in problems))
+
+
+def _number(text, default=None, **k):
+    return {"type": "number", "description": text, "default": default, **k}
+
+
+def _rows(a, b, **k):
+    return {"type": "array", "minItems": 1, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": f"rows [{a}, {b}]", **k}
+
+
+def _object(text, entries, default=None, **k):
+    return {"type": "object", "description": text, "properties": entries, "additionalProperties": False, "required": [n for n, e in entries.items() if e.get("default") is REQUIRED], "default": default, **k}
+
+
+def _listed(text, item, default=None):
+    return {"type": "array", "minItems": 1, "items": item, "description": text, "default": default}
+
+
+POINT = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+REGION = {
+    "box": {"type": "array", "items": POINT, "minItems": 2, "maxItems": 2, "description": "[[x, y, z], [x, y, z]], low and high corner, mm. A cell belongs to it if its centre lies inside", "default": None},
+    "centre": {**POINT, "description": "of a sphere, mm; with radius", "default": None},
+    "radius": _number("of the sphere, mm", exclusiveMinimum=0),
+    "stl": {"type": "string", "description": "closed surface of the region", "default": None},
+}
+GATE = _object("where the melt enters: box, centre with radius, or stl. Put it at the far end of the gate land, not at the part itself", REGION | {
+    "opens_s": _number("when its valve opens, s", 0.0, minimum=0),
+    "opens_when_reached": {"type": "boolean", "description": "the valve opens as soon as melt from another gate arrives", "default": False},
+    "closes_s": _number("when its valve shuts, s"),
+})
+CUT = _object("region removed before the part warps, usually the gate", REGION)
+CHANNEL = _object("straight cooling channel(s) through the whole mould; give flow_l_min or h_film", {
+    "along": {"enum": ["x", "y", "z"], "description": "axis of the channel", "default": REQUIRED},
+    "at_mm": {"type": "array", "minItems": 1, "description": "the two other coordinates of its centre, one pair or a list of pairs", "default": REQUIRED},
+    "diameter_mm": _number("mm", REQUIRED, exclusiveMinimum=0),
+    "coolant_C": _number("temperature of the coolant", REQUIRED),
+    "flow_l_min": _number("flow per channel, litres per minute; needs the coolant's material file", exclusiveMinimum=0),
+    "h_film": _number("heat transfer to the coolant, W/m2K, instead of flow_l_min", exclusiveMinimum=0),
+})
+CASE = _object("One injection-moulding run. Lengths in mm, temperatures in C, pressures in MPa. Paths are relative to the case file.", {
+    "name": {"type": "string", "description": "of the result files; by default the name of the case file", "default": None},
+    "stl": {"type": ["string", "array"], "items": {"type": "string"}, "description": "closed surface of the part with its gate, one file or a list; closed shells may overlap", "default": REQUIRED},
+    "stl_unit_mm": _number("length of one unit of the STL file in mm (25.4 for inches)", 1.0, exclusiveMinimum=0),
+    "cell_mm": {"type": ["number", "array"], "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 3, "maxItems": 3, "exclusiveMinimum": 0, "default": REQUIRED,
+                "description": "cell size, one number or [x, y, z]. 4 cells across the thinnest wall for a usable result, 8 for a good one"},
+    "symmetry_mm": {"type": "object", "properties": {a: {"type": "number"} for a in "xyz"}, "additionalProperties": False, "required": [], "default": {}, "description": "planes of symmetry, e.g. {y: 0.0}: only the part above the plane is modelled, results are for the whole part"},
+    "gate": {**GATE, "default": None},
+    "gates": _listed("several gates, instead of gate", GATE),
+    "cut_off": {"type": ["object", "array"], **{k: CUT[k] for k in ("properties", "additionalProperties", "required")}, "items": CUT, "description": "region, or list of regions, removed before the part warps (the gate)", "default": None},
+    "material": {"type": "string", "description": "material file, or the name of one that comes with the program (see `moldsolve materials`)", "default": REQUIRED},
+    "melt_C": _number("temperature of the melt at the gate", REQUIRED),
+    "wall_C": _number("fixed temperature of the mould wall; or give cooling"),
+    "cooling": _object("mould with cooling channels, whose temperature is calculated; instead of wall_C", {
+        "block_mm": {"type": "array", "items": POINT, "minItems": 2, "maxItems": 2, "description": "low and high corner of the mould", "default": REQUIRED},
+        "steel": {"type": "string", "description": "material file, e.g. steel_stavax", "default": REQUIRED},
+        "coolant": {"type": "string", "description": "material file, e.g. water; needed with flow_l_min", "default": None},
+        "channels": _listed("cooling channels", CHANNEL, REQUIRED),
+        "open_s": _number("from ejection to the next injection, s", REQUIRED, minimum=0),
+        "h_air": _number("outside of the mould, W/m2K", 10.0, minimum=0),
+        "air_C": _number("air around the mould", 23.0),
+        "largest_cell_mm": _number("largest cell in the steel; a quarter of the channel diameter is fine", 2.0, exclusiveMinimum=0),
+    }),
+    "h_wall": {"type": ["number", "array"], "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "exclusiveMinimum": 0, "default": REQUIRED,
+               "description": "heat transfer between plastic and mould, W/m2K: one value, or rows [MPa, W/m2K]"},
+    "room_C": _number("room temperature, at which shrinkage and warpage are given", 23.0),
+    "wall_regions": _listed("parts of the wall with a temperature of their own, e.g. a hot runner", _object("region with its temperature", REGION | {"wall_C": _number("temperature there", REQUIRED)}), []),
+    "flow_cm3_s": {"type": ["number", "array"], "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "exclusiveMinimum": 0, "default": None,
+                   "description": "flow rate into the whole part: one value, or rows [filled fraction, cm3/s]; or give fill_time_s"},
+    "fill_time_s": _number("time in which the cavity fills at a constant flow rate; or give flow_cm3_s", exclusiveMinimum=0),
+    "pressure_limit_MPa": _number("limit of the machine; above it the flow falls, which can end in a short shot", exclusiveMinimum=0),
+    "switch_over": _object("from filling to packing at the first of these; without it, when the cavity is full", {
+        "filled": _number("filled fraction", exclusiveMinimum=0, maximum=1), "pressure_MPa": _number("pressure at the gate", exclusiveMinimum=0), "time_s": _number("s", exclusiveMinimum=0)}),
+    "pack_MPa": _rows("seconds after switch-over", "pressure at the gate, MPa", default=REQUIRED),
+    "eject_s": _number("ejection, seconds after the start of injection", REQUIRED, exclusiveMinimum=0),
+    "mould_compliance_um_per_MPa": _number("how far the mould opens; 0 = rigid", 0.0, minimum=0),
+    "numerics": _object("leave it out unless you know why", {
+        "elastic": {"enum": ["warp", "jax-fem"], "description": "solver of the elastic step", "default": "warp"},
+        "dt_max": _number("longest time step in packing, s", 0.1, exclusiveMinimum=0),
+        "eta_max": _number("highest viscosity of solid plastic in the mould, Pa s", 1e8, exclusiveMinimum=0),
+        "eta_solid": _number("viscosity of solid plastic without any data, Pa s", 1e9, exclusiveMinimum=0),
+        "ramp_s": _number("time to reach the packing pressure, s", 0.05, exclusiveMinimum=0)}, {}),
+    "output": {"type": "string", "description": "directory for the results", "default": "results"},
+})
+
+RESULTS = {             # name in the summary: (unit, meaning)
+    "name": ("", "of the case"),
+    "case": ("", "the entries of the case file, with the changes made for this run"),
+    "device": ("", "what it was calculated on"),
+    "grid": ("cells", "size of the box of cells around the modelled part"),
+    "cell_mm": ("mm", "size of a cell after fitting the grid to the part"),
+    "cells": ("", "cells in the modelled part"),
+    "modelled_fraction": ("", "share of the whole part that was modelled, 0.5 with one plane of symmetry. Masses, volumes and forces are for the whole part"),
+    "voxel_volume_ratio": ("", "volume of the cells / volume of the STL surface; null if shells overlap"),
+    "status": ("", "ok, or short shot: then the part is not full, and packing and warpage were not calculated"),
+    "filled": ("", "filled fraction at the end of filling; 0.999 counts as full"),
+    "fill_time_s": ("s", "until the cavity was full"),
+    "switch_over_s": ("s", "when filling passed to packing; null: when the cavity was full"),
+    "pressure_at_95pct_filled_MPa": ("MPa", "at the gate"),
+    "injection_pressure_max_MPa": ("MPa", "highest pressure at the gate during filling. Nozzle, sprue and runner come on top, unless they are part of the STL"),
+    "coldest_during_filling_C": ("C", "lowest temperature of the melt during filling"),
+    "hottest_C": ("C", "highest temperature, with the heat of shearing"),
+    "shear_rate_max_1_s": ("1/s", "highest in any cell"),
+    "shear_stress_99_9pct_MPa": ("MPa", "exceeded in 0.1 % of the cells only"),
+    "air_traps": ("", "places that the melt reaches last from all sides: at_mm, and when they close. Air has no pressure in this calculation"),
+    "weld_line_cells": ("", "cells in which two fronts met. Where, and at which angle: field weld_line_meeting_angle_deg"),
+    "clamp_force_max_kN": ("kN", "force that opens the mould in z, whole part"),
+    "gate_frozen_s": ("s", "when the gate had frozen, after the start of injection; null: it had not at ejection"),
+    "solid_at_ejection": ("", "share of the part that was solid"),
+    "part_mass_g": ("g", "whole part without what cut_off removes"),
+    "shot_mass_g": ("g", "with it"),
+    "crystallised_share": ("", "of what can crystallise: lowest and mean"),
+    "fibres": ("", "share of the volume that is fibre, and how much of them lies along x, y and z, mean over the part (1/3 each: they point everywhere)"),
+    "missing_depth_max_um": ("um", "largest sink mark or void, as a depth"),
+    "mean_linear_shrinkage_percent": ("%", "factor by which the mould should be larger, from a fit to the whole part"),
+    "warpage_max_um": ("um", "largest distance from the uniformly shrunk shape, after the best rigid motion"),
+    "warpage_rms_um": ("um", "the same, root mean square"),
+    "residual_stress_mises_max_MPa": ("MPa", "highest in any cell. Calculated residual stresses were 1.4 to 2.4 times the measured ones in two experiments"),
+    "mould": ("", "with cooling: cycles calculated, heat per cycle (J), temperature of the cavity surface (C)"),
+    "wall_time_s": ("s", "computing time of the steps"),
+    "remarks": ("", "what makes these results less certain. Read them"),
+    "history": ("", "over time; better ask with `moldsolve query RESULT.json --history`"),
+    "files": ("", "what the run wrote"),
+}
+
+
+def json_schema() -> dict:
+    """CASE as a JSON Schema (draft 2020-12)."""
+    def clean(x):
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items() if v is not REQUIRED and not (k == "default" and v is None)}
+        return [clean(v) for v in x] if isinstance(x, list) else x
+    either = lambda a, b: {"oneOf": [{"required": [a]}, {"required": [b]}]}
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "MoldSolve case", **clean(CASE), "allOf": [either("gate", "gates"), either("wall_C", "cooling"), either("flow_cm3_s", "fill_time_s")]}
+
+
+KIND = {"number": lambda x: isinstance(x, (int, float)) and not isinstance(x, bool), "string": lambda x: isinstance(x, str), "array": lambda x: isinstance(x, (list, tuple)), "object": lambda x: isinstance(x, dict),
+        "boolean": lambda x: isinstance(x, bool)}
+
+
+def problems(x, spec, at="") -> list[dict]:
+    """Everything in x that does not fit, as [{at, problem}]. An entry that is null counts as not given."""
+    here = lambda text: [{"at": at, "problem": text}]
+    kinds = spec.get("type", [])
+    kinds = [kinds] if isinstance(kinds, str) else kinds
+    if kinds and not any(KIND[k](x) for k in kinds):
+        hint = " (YAML reads 1e5 as text; write 1.0e+5)" if "number" in kinds and isinstance(x, str) and _reads(x) else ""
+        return here(f"must be {' or '.join(kinds)}, not {x!r}{hint}")
+    if "enum" in spec and x not in spec["enum"]:
+        return here(f"must be one of {spec['enum']}, not {x!r}")
+    out = []
+    if KIND["number"](x):
+        for key, bad, word in (("exclusiveMinimum", lambda v: x <= v, "more than"), ("minimum", lambda v: x < v, "at least"), ("maximum", lambda v: x > v, "at most")):
+            if key in spec and bad(spec[key]):
+                out += here(f"must be {word} {spec[key]}, not {x}")
+    elif KIND["array"](x):
+        lo, hi = spec.get("minItems", 0), spec.get("maxItems")
+        if len(x) < lo or (hi is not None and len(x) > hi):
+            return here(f"needs {lo if lo == hi else f'at least {lo}'} entries, not {len(x)}: {spec.get('description', '')}".rstrip(": "))
+        for i, v in enumerate(x):
+            out += problems(v, spec.get("items", {}), f"{at}[{i}]")
+    elif KIND["object"](x):
+        known, dot = spec["properties"], f"{at}." if at else ""
+        for k, v in x.items():
+            if k not in known:
+                near = difflib.get_close_matches(str(k).lower(), known, 1, 0.5)
+                out.append({"at": f"{dot}{k}", "problem": f"unknown entry{f'; did you mean {near[0]}?' if near else ''}", "known": sorted(known)})
+            elif v is not None:
+                out += problems(v, known[k], f"{dot}{k}")
+        out += [{"at": f"{dot}{k}", "problem": f"missing: {known[k].get('description', '')}"} for k in spec["required"] if x.get(k) is None]
+    return out
+
+
+def _reads(x):
+    try:
+        float(x)
+        return True
+    except ValueError:
+        return False
+
+
+def completed(x: dict, spec: dict) -> dict:
+    """x with the defaults of spec for what is not given."""
+    return {k: e["default"] if x.get(k) is None else x[k] for k, e in spec["properties"].items()}

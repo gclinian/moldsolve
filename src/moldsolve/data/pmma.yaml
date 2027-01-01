@@ -3,6 +3,7 @@
 # "second-hand": copied from a list that quotes the paper, not checked against the paper itself (the publisher's page refused automated access on 2026-12-30).
 name: PMMA
 synthetic: false
+caution: "values of two grades: p-v-T and viscosity of Plexiglas V825, copied from a list that quotes the paper; heat and elasticity of Plexiglas 8N"
 params:
   # --- Plexiglas V825, two-domain Tait ---
   b1L: {value: 0.85982e-3,  unit: m^3/kg,   source: "Applied Optics 52(24) 6022", locator: "Table 1", note: "V825; second-hand"}

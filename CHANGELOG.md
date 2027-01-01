@@ -2,7 +2,11 @@
 
 ## Not released yet
 
-- Orientation of short fibres during filling (`moldsolve.fibre`): Folgar-Tucker with reduced strain closure, and a closure that is exact for fibres that do not touch. From Python only (`Filling(..., fibres=Fibres(aspect=20, interaction=0.01))`). It has no effect on shrinkage and warpage yet, and has not been compared with measured orientations. With the usual interaction the closure is up to 0.05 to 0.08 off in simple shear (`tests/test_fibre.py`).
+- **Commands for scripts and AI agents**: `moldsolve inspect` (size, walls, possible gates, symmetry, cell sizes of an STL file), `new` (draft of a case file), `check` (all problems at once, or what will be calculated and how long it takes), `query` (values at places, along lines, extremes, regions, curves over time), `compare`, `materials`, `schema`, `guide`; `run` with `--set` for variants. All with `--json` and fixed exit codes. The same as tools over the Model Context Protocol: `moldsolve mcp`, extra `[mcp]`. `python -m moldsolve case.yaml` still works.
+- Material files are part of the package (`src/moldsolve/data/`, before `data/materials/`), and a case file names them without a path: `material: ps_678e`.
+- A run with `--cell` no longer overwrites the results of the case as it is: they are named `..._cell0.25`.
+- `null` in a case file is the same as leaving the entry out; a required entry that is `null` is now an error.
+- **Short fibres**: with the block `fibres` in the material file, their orientation during filling (Folgar-Tucker with reduced strain closure, and a closure that is exact for fibres that do not touch), the stiffness and contraction of every cell in each direction (Mori-Tanaka, orientation averaging), and with them shrinkage and warpage. New fields `fibre_alignment`, `fibres_along_x`, `_y`, `_z`. No material file with fibres comes with the program yet, because no open source has all the data. The orientation was compared with the orientation measured in a centre-gated disk, with parameters from a rheometer: 0.09 to 0.15 rms, where two disks differ by 0.05 to 0.11 (`docs/validation.md`). With the usual interaction the closure is up to 0.05 to 0.08 off in simple shear (`tests/test_fibre.py`).
 
 ## 0.2.0
 

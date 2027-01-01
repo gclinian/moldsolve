@@ -1,0 +1,96 @@
+# Working with MoldSolve
+
+MoldSolve calculates one injection-moulding cycle in 3-D: filling, packing and cooling, mould temperature, and the warped part with its residual stress. Input: a closed STL surface and a YAML case file. Lengths in mm, temperatures in °C, pressures in MPa; units are in the names (`fill_time_s`, `warpage_max_um`).
+
+Every command takes `--json`: then standard output holds one JSON object with `"ok": true` or `false`, and nothing else. Exit codes: 0 done, 2 wrong input (all problems are listed, each with its place `at`), 3 the calculation failed.
+
+## The steps
+
+```bash
+moldsolve inspect part.stl --json             # size, wall thickness, outer faces, symmetry, cell sizes with their computing time
+moldsolve materials --json                    # which materials are complete
+moldsolve new part.stl -o part.yaml --set material=ps_678e      # draft; null where something is missing
+moldsolve check part.yaml --json              # everything that is wrong, or what will be calculated and how long it takes
+moldsolve run part.yaml --json                # results in results/part.json, .html and more
+moldsolve query results/part.json             # which fields there are, with their ranges
+moldsolve query results/part.json warpage_um --top 5
+moldsolve run part.yaml --set melt_C=230 --json                 # a variant: results/part_melt230.json
+moldsolve compare results/part.json results/part_melt230.json --json
+```
+
+1. **inspect.** Is the size right? STL files have no unit: if the part is 2.4 "mm" long it was probably drawn in inches (`--unit 25.4`). Look at `outer_faces`: the gate usually ends on one of the smallest.
+2. **new**, then fill in every `null`. The comments in the draft say what the STL file suggests for gate, cut-off and symmetry.
+3. **check** until it reports no problem. Read `remarks`, `cells_across` and `about_s`.
+4. **run** with few cells first (2 to 4 across the wall, seconds to a minute). See whether the filling, the pressure and the gate make sense. Then run the same case with 8 cells across the wall: `--cell 0.25`.
+5. Trust a number only if it hardly changes from the coarse to the fine grid: `compare` shows it.
+6. **query** instead of reading the big files. The `.html` page is for people: give them its path.
+
+A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`.
+
+## What you must not make up
+
+These values decide the result. Take them from the user, a data sheet or a publication, and say which. If nobody knows them, ask; if you assume something, tell the user that you did.
+
+- **Material.** `moldsolve materials` says which files are complete. Another grade or another plastic is another material: do not use `ps_678e` for "some ABS" without saying so. Your own file: copy a complete one and replace **every** value.
+- **Melt and mould temperature, flow rate or filling time, packing pressure and time, time of ejection.** For some materials `processed` has the settings of published experiments; they belong to those parts, not to yours.
+- **`h_wall`**, heat transfer between plastic and mould, W/m²K. Published experiments used 3000 (PS, ABS), and 1020 without pressure to 5384 at 100 MPa (HDPE): `[[0, 1020], [100, 5384]]`.
+- **Where the gate is.** If the STL file has no gate, ask where the melt enters; a region of the part itself can serve as gate, but then its freezing, and with it packing and shrinkage, is not that of a real gate.
+
+## Case file
+
+`moldsolve schema` prints every entry with its meaning. The smallest complete case:
+
+```yaml
+stl: part.stl
+cell_mm: 0.5
+gate: {box: [[-6, -8, 0], [-5, 8, 2]]}      # cells whose centre lies in this box; at the far end of the gate land
+cut_off: {box: [[-6, -8, 0], [0, 8, 2]]}    # the whole gate, removed before the part warps
+material: ps_678e
+melt_C: 220
+wall_C: 45                                  # or `cooling` with channels
+h_wall: 3000
+fill_time_s: 1.0                            # or flow_cm3_s, for the whole part even with symmetry
+pack_MPa: [[0, 40], [8, 40], [8.1, 0]]      # [seconds after switch-over, pressure at the gate]
+eject_s: 25                                 # from the start of injection
+```
+
+- `symmetry_mm: {y: 0}` halves the cells. Part, gate and cooling must all be symmetric about that plane.
+- `--set` changes any entry: `--set pack_MPa="[[0, 60], [8, 60], [8.1, 0]]"`, `--set switch_over.filled=0.98`, `--set gates[1].opens_s=0.4`. `null` takes an entry out: `--set fill_time_s=null --set flow_cm3_s=12`.
+- The results of a variant get their own name, so they do not overwrite the first ones. `--name` chooses it.
+
+## Reading the results
+
+`moldsolve schema --results` explains every number and field.
+
+| Question | Look at |
+|---|---|
+| Does it fill? | `status`, `filled`. A short shot stops there: no packing, no warpage |
+| Pressure and clamp force of the machine | `injection_pressure_max_MPa` (at the gate, without nozzle and runner), `clamp_force_max_kN` |
+| Is packing effective? | `gate_frozen_s` must be earlier than the end of the packing pressure; otherwise melt flows back. Field `pressure_at_solidification_MPa` |
+| Cooling time | `solid_at_ejection` should be 1; field `solid_after_s`, `--above` a time, shows the slow places |
+| Sink marks and voids | field `missing_depth_um --top 5` |
+| Weld lines | field `weld_line_meeting_angle_deg --below 135`; air: `air_traps` |
+| Fibres | `fibres`, fields `fibre_alignment` and `fibres_along_x`, `_y`, `_z`: the part shrinks less along them |
+| How large to make the mould | `mean_linear_shrinkage_percent` |
+| Warpage | `warpage_max_um`, field `warpage_um --top 5`, `warpage_z_um --line` along an edge |
+
+**`remarks` are part of the result.** Pass them on.
+
+## What the results are worth
+
+Compared with four published experiments on plates: cavity pressure within 1 to 5 MPa rms at peaks of 40 to 60 MPa; shrinkage within 0.12 to 0.16 percentage points rms; residual stress has the right shape but is 1.4 to 2.4 times too high. **Warpage of a real part has never been compared with a measurement**: use it to rank variants, not as a tolerance. Say this when you report such numbers.
+
+With fibres, shrinkage and warpage were not compared with any measurement. Not modelled: inserts, back pressure of trapped air, jetting, curved cooling channels, deformation of cores.
+
+## When something goes wrong
+
+| Message | What to do |
+|---|---|
+| the surface is not closed | repair the mesh in the CAD program. Several closed shells that overlap are fine |
+| no cell of the part has its centre there | the region misses the part, lies behind the plane of symmetry, or is thinner than a cell |
+| the part falls into separate pieces | the grid is too coarse for a thin place: smaller `cell_mm` |
+| short shot | higher `melt_C`, shorter `fill_time_s`, higher `pressure_limit_MPa`, a thicker gate |
+| still melt at ejection | later `eject_s`, or a thinner wall |
+| a calculation failed | try a smaller `numerics.dt_max`, or other cells; then report it as a bug with the case file |
+
+The first run compiles for about 15 s. From Python: `from moldsolve.case import run; summary = run("part.yaml", change={"melt_C": 230})`, and `moldsolve.query.Result("results/part.json")`.

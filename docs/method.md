@@ -46,6 +46,18 @@ There is no "no-flow temperature" and no made-up viscosity of the solid, if the 
 
 **Coming off the wall.** A mould wall can push but not pull. When the pressure is gone and the last melt is solid, the part gets thinner than the cavity: every solid cell contracts across the wall so that the wall need not pull at it (by more than one atmosphere), and fills its place again before pressure builds up. The direction across the wall comes from the shape of the part, also for walls inclined to the grid (within about 5 degrees). Where walls meet, their directions run into each other. A rod along an axis of the grid contracts towards its axis; a thick block, and a rod inclined to the grid, on all sides. This is a local rule for each cell, not a contact calculation between two bodies.
 
+## Fibres
+
+A material file with the block `fibres` adds three things.
+
+**Orientation during filling.** In every cell the second-order orientation tensor moves with the melt and turns with the flow: the equation of Folgar and Tucker, slowed down as by Wang, O'Gara and Tucker (`slow`, their κ). The closure is that of an angular central Gaussian distribution, which is exact for fibres that do not touch. Fibres are taken to point everywhere where the melt enters. After filling their orientation no longer changes.
+
+**Stiffness and contraction.** Fibres that all point one way: the average of Mori and Tanaka with Eshelby's tensor; the free contraction follows from the stiffness without another assumption (Levin). Then the average over the orientation of each cell (Advani and Tucker). How much a cell contracts in volume comes from its mass and the p-v-T data, as without fibres; how this divides into directions comes from the fibres. The tests compare with Eshelby's integral, with the exact solution of a fibre in a tube, with bounds, with 400,000 sampled fibres, and with the theory of laminates for a plate of two layers.
+
+**Release.** One elastic step with the stiffness of every cell. The solid counts as elastic from the moment it sets; what the mould does to it until ejection then has no effect on its final shape.
+
+Viscosity, p-v-T data and conductivity must be those of the plastic with its fibres. The fibres do not change the flow beyond that, heat is conducted equally in all directions, and fibres do not break or gather. **The orientation was compared with a measurement, shrinkage and warpage with fibres were not.**
+
 ## Release
 
 The part is freed from the mould and cooled to room temperature in one linear-elastic step. Bricks with assumed shear strain and enhanced normal strain (no locking in bending), solved by conjugate gradients with geometric multigrid.
@@ -60,4 +72,4 @@ The part is freed from the mould and cooled to room temperature in one linear-el
 
 ## What is not modelled
 
-The effect of fibres on flow, shrinkage and warpage (their orientation during filling can be calculated from Python), inserts and two-component parts, runners as one-dimensional networks (a runner can be part of the STL), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. Cooling channels are straight and parallel to an axis. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.
+The effect of fibres on the flow and on heat conduction, long fibres, inserts and two-component parts, runners as one-dimensional networks (a runner can be part of the STL), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. Cooling channels are straight and parallel to an axis. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.

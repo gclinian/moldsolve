@@ -1,6 +1,5 @@
 """Packing with a viscoelastic solid, against an independent one-dimensional calculation."""
 import math
-from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -14,8 +13,7 @@ from moldsolve.pvt import Linear, tait_from_yaml
 from moldsolve.rheology import newtonian
 from moldsolve.viscoelastic import Glass, glass_from_yaml
 
-MATERIALS = Path(__file__).resolve().parents[1] / "data/materials"
-DOC, DOC_ABS = load_yaml(MATERIALS / "ps_678e.yaml"), load_yaml(MATERIALS / "abs_novodur_p2x.yaml")
+DOC, DOC_ABS = load_yaml("ps_678e"), load_yaml("abs_novodur_p2x")
 PS, GLASS = tait_from_yaml(DOC), glass_from_yaml(DOC)
 ABS, GLASS_ABS = tait_from_yaml(DOC_ABS), glass_from_yaml(DOC_ABS)
 H = 0.002                                               # m, plate thickness

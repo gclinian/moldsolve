@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from .fibre import matrix
 from .grid import Spacing
 
 
@@ -60,6 +61,38 @@ def release(part, g: Spacing, packed, eos, glass, T_room, *, give=0.0, how="warp
     else:
         from .reference.jaxfem import warp as solver
     return solver(part, g, shrink, E=9 * K * G / (3 * K + G), nu=(3 * K - 2 * G) / (2 * (3 * K + G)), stress0=stress, **kw)
+
+
+def few(a, most=4096):
+    """Orientations (n, 6) put into at most `most` groups of nearly equal ones: one orientation per group, and the group of every row."""
+    step = 1 / 64
+    while True:
+        q = np.round(a / step) * step
+        q[:, 2] = 1 - q[:, 0] - q[:, 1]
+        kinds, number = np.unique(q, axis=0, return_inverse=True)
+        if len(kinds) <= most:
+            break
+        step *= 1.25
+    number = number.ravel()
+    mean = np.stack([np.bincount(number, a[:, i]) for i in range(6)], 1) / np.bincount(number)[:, None]
+    return mean, number
+
+
+def release_with_fibres(part, g: Spacing, packed, eos, mix, a, T_room, *, give=0.0, **kw) -> Warpage:
+    """The same for a plastic with fibres: one elastic step with the stiffness of every voxel, from the contraction that it would have if it were free. mix: composite.Composite; a: orientation (*grid, 6).
+    The solid is taken as elastic from the moment it sets, so what the mould does to it until ejection has no effect on its shape in the end. The change of volume follows from the mass of the voxel,
+    as without fibres; how it divides into directions follows from stiffness and orientation."""
+    from .core.elastic import warp as solver
+    part = np.asarray(part, bool)
+    v = float(eos.v(0.0, T_room)) if packed.crystallised is None else np.asarray(eos.v_partly(0.0, T_room, packed.crystallised), float)
+    volume = packed.mass / g.vol * v / ((1.0 - packed.void) * (1.0 + give * np.maximum(packed.p, 0.0)))
+    volume = 3 * (np.cbrt(np.where(part, volume, 1.0)) - 1)                 # sum of the three strains, for the same strain in each
+    p = np.nan_to_num(packed.p_freeze)
+    fibre = mix.alpha_fibre * (T_room - np.asarray(eos.T_solid(p), float)) + p * (1 - 2 * mix.nu_fibre) / mix.E_fibre
+    kinds, number = few(np.asarray(a, float)[part])
+    held, kind = np.zeros((*part.shape, 3, 3)), np.zeros(part.shape, np.int32)
+    held[part], kind[part] = matrix(mix.held(kinds, volume[part], fibre[part], number)), number
+    return solver(part, g, 0.0, stiffness=(mix.stiffness(kinds), kind), stress0=held, **kw)
 
 
 def form_error(w, g):
