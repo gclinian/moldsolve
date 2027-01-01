@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Draws the films of the page</title>
+<style>body { margin: 0; background: #05070b; } canvas { display: block; }</style>
+<canvas id="gl"></canvas>
+<script type="module">
+// Opened by make_media.mjs in Chrome without a window; visitors of the page never load it.
+import { films, FPS, START } from "./scenes.js";
+import { load, Viewer } from "./viewer.js";
+const data = await load(), canvas = document.getElementById("gl"), view = new Viewer(canvas, data), all = films(data.meta);
+const draw = (states, w, h, soft = true) => { canvas.style.cssText = `width:${w}px;height:${h}px`; view.draw(states, 1, soft); return canvas.toDataURL("image/png"); };
+// n pictures in the time that a shutter is open, half of the time between two frames
+const during = (f, s, dt, n) => Array.from({length: n}, (_, k) => f((k + .5) / n * .5 * dt + s));
+window.demo = {data, films: all, FPS, START, during, still: (state, w, h, n = 32) => draw(Array(n).fill({...START, ...state}), w, h),
+  moment: (name, s, dt, w, h, n, size) => { const f = all[name]; return draw(during(x => ({...f.state(x % f.length), ...(size ? {size} : {})}), s, dt, n), w, h); },
+  frame: (name, i, w, h, n) => demo.moment(name, i / FPS, 1 / FPS, w, h, n)};
+</script>

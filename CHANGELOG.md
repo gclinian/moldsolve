@@ -2,7 +2,7 @@
 
 ## Not released yet
 
-- **Web page** with the simulated filling, cooling, mould and warpage of a fan rotor in 3-D: https://gclinian.github.io/moldsolve/ (`site/`). The rotor is the new example `examples/fan`, its surface made with NumPy alone.
+- **Web page** with films of the simulated filling, cooling, mould, defects and warpage of a fan rotor: https://gclinian.github.io/moldsolve/ (`site/`). They are drawn beforehand, so the page needs no graphics card. The rotor is the new example `examples/fan`, its surface made with NumPy alone.
 - **Studies** say in `remarks` what is special about each run, and how each result goes from the lowest to the highest value of an entry (before: only its smallest and largest value, which hid the direction). Each study has its own file, `<name>_study_<entries>.json`. With `--threads`, fewer runs go on at the same time, so that they do not use more threads than there are cores.
 - New result `all_solid_s`: when the last place is solid, the earliest time to eject.
 - `check` counts the cells of the mould and their computing time, which can be most of the total.

@@ -1,7 +1,7 @@
-import { gradient, load, Viewer } from "./viewer.js";
+import { films, gradient } from "./scenes.js";
 
 const $ = (s, at = document) => at.querySelector(s), $$ = (s, at = document) => [...at.querySelectorAll(s)], root = document.documentElement;
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const q = new URLSearchParams(location.search), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // language
@@ -12,92 +12,42 @@ $("#lang").onclick = () => { speak(root.lang === "en" ? "zh-Hant" : "en"); };
 const say = (en, zh) => root.lang === "en" ? en : zh;
 addEventListener("scroll", () => $("header").classList.toggle("on", scrollY > 40), {passive: true});
 
-// the model
-export const START = {yaw: -1.1, pitch: .62, fov: 24, size: 66, room: .52, target: [0, 0, 9], shift: [.36, 0], clock: 0, t: 0, tc: 0, hot: 1, field: "stress", fieldMix: 0, range: null, clipY: -999, cut: 0, amp: 0, plastic: [.60, .66, .74], bush: 1, slice: 0, pipes: 0, ghost: 1, before: 0};
-const WARP = 40;
-
-function scenes(meta, ranges) {
-  const H = meta.history, T = H.fill.t.at(-1), END = meta.case.eject_s, at = (x, a, b) => { let i = b.findIndex(v => v >= x); if (i < 0) i = b.length - 1; if (!i) return a[0]; const u = (x - b[i - 1]) / (b[i] - b[i - 1] || 1); return a[i - 1] + u * (a[i] - a[i - 1]); };
-  const filling = t => ({now: `${t.toFixed(2)} s`, what: say(`${Math.round(100 * at(t, H.fill.filled, H.fill.t))} % filled`, `已充填 ${Math.round(100 * at(t, H.fill.filled, H.fill.t))} %`), more: say(`${at(t, H.fill.gate_MPa, H.fill.t).toFixed(0)} MPa at the gates`, `澆口壓力 ${at(t, H.fill.gate_MPa, H.fill.t).toFixed(0)} MPa`), done: t / T});
-  const cooling = t => ({now: `${(t + T).toFixed(1)} s`, what: say(`${Math.round(100 * at(t, H.pack.solid, H.pack.t))} % solid`, `已固化 ${Math.round(100 * at(t, H.pack.solid, H.pack.t))} %`), more: say(`${at(t, H.pack.gate_MPa, H.pack.t).toFixed(0)} MPa at the gates`, `澆口壓力 ${at(t, H.pack.gate_MPa, H.pack.t).toFixed(0)} MPa`), done: (t + T) / END});
-  const scale = (field, unit, en, zh, lo, hi) => ({ramp: field === "weld" ? "weld" : "blue", lo, hi, unit, title: say(en, zh)});
-  const solidEnd = meta.run.last_to_solidify?.[0]?.solid_after_s ?? 20, cool = Math.min(END - T, solidEnd + 1);
-  const defects = {
-    sink: () => ({range: [0, .8 * ranges.sink[1]], hud: {legend: scale("sink", "µm", "missing depth under the surface", "表面下缺少的厚度", "0", `${Math.round(.8 * ranges.sink[1])} µm`)}}),
-    weld: () => ({range: [0, .8], hud: {legend: scale("weld", "", "angle at which two fronts met", "兩股料流相遇的角度", "180°", "36°")}}),
-    stress: () => ({range: [ranges.stress[0], .85 * ranges.stress[1]], hud: {legend: scale("stress", "MPa", "residual stress, von Mises", "殘留應力（von Mises）", `${ranges.stress[0].toFixed(0)}`, `${(.85 * ranges.stress[1]).toFixed(0)} MPa`)}}),
-  };
-  return {
-    cycle(s) {                                             // one shot after the other
-      const c = 15.5, x = s % c, fill = T * clamp(x / 5.4), tc = x < 6.2 ? 0 : cool * clamp((x - 6.2) / 4.6) ** 1.3, out = clamp((x - 13.9) / 1.2);
-      return {set: {t: out ? T * (1 - ease(out)) * 1.001 : fill * 1.001 + (x > 5.4 ? .01 : 0), tc, hot: 1, spin: .16}, go: {ghost: 1, fieldMix: 0, pipes: 0, slice: 0, amp: 0, before: 0, clip: 0, pitch: .62, size: 66, target: [0, 0, 9], cut: 0}, hud: x < 6.2 ? filling(Math.min(fill, T)) : cooling(tc)};
-    },
-    fill(s) {
-      const c = 13, x = s % c, t = T * clamp(x / 6.5), weld = x > 7.4 && x < 12.6;
-      return {set: {t: t * 1.001 + (x > 6.5 ? .01 : 0), tc: 0, spin: .10}, go: {ghost: 1, hot: weld ? 0 : 1, fieldMix: weld ? 1 : 0, field: "weld", range: [0, .8], pitch: .72, size: 64, pipes: 0, slice: 0, amp: 0, before: 0, clip: 0, target: [0, 0, 9], cut: 0}, hud: weld ? defects.weld().hud : filling(t)};
-    },
-    cool(s) {
-      const c = 9.5, tc = cool * clamp((s % c) / 7) ** 1.25;
-      return {set: {t: 99, tc, hot: 1, spin: .10}, go: {ghost: 0, fieldMix: 0, pitch: .46, size: 62, pipes: .0, slice: 0, amp: 0, before: 0, clip: 0, target: [0, 0, 9], cut: 0}, hud: cooling(tc)};
-    },
-    mould() {
-      const m = meta.mould;
-      return {set: {t: 99, tc: 99, sway: [-Math.PI / 2 + .30, .22]}, go: {ghost: 0, hot: 0, fieldMix: 0, pipes: 1, slice: 1, clip: 1, pitch: .30, size: 74, amp: 0, before: .8, target: [0, 0, 8], cut: 0}, hud: {legend: {ramp: "heat", lo: `${m.lo.toFixed(0)} °C`, hi: `${m.hi.toFixed(0)} °C`, title: say("steel, mean over a cycle", "鋼材溫度，整個週期的平均")}}};
-    },
-    defects(s, pick) {
-      const d = defects[pick]();
-      return {set: {t: 99, tc: 99, spin: .10}, go: {ghost: 0, hot: 0, fieldMix: 1, field: pick, range: d.range, pipes: 0, slice: 0, clip: 0, pitch: .58, size: 62, amp: 0, before: 0, target: [0, 0, 9], cut: pick === "stress" ? 1 : 0}, hud: d.hud};
-    },
-    warp(s) {
-      const a = WARP * (.5 - .5 * Math.cos(s * 1.15));
-      return {set: {t: 99, tc: 99, spin: .07, amp: a}, go: {ghost: 0, hot: 0, fieldMix: 1, field: "warp", range: [0, ranges.warp[1]], pipes: 0, slice: 0, clip: 0, pitch: .30, size: 62, before: 1, target: [0, 0, 9], cut: 1}, hud: {now: say(`${a.toFixed(0)} times larger`, `放大 ${a.toFixed(0)} 倍`), what: "", more: "", legend: {ramp: "blue", lo: "0", hi: `${Math.round(ranges.warp[1])} µm`, title: say("distance from the intended shape", "偏離設計形狀的距離")}}};
-    },
-  };
-}
-
+// The films of the run. They were drawn beforehand, see make_media.mjs; only the numbers beside them are written here, from the time in the film.
 async function start() {
-  const data = await load(), canvas = $("#gl"), view = new Viewer(canvas, data, q.has("capture")), S = {...START}, scene = scenes(data.meta, view.ranges);
-  let now = "cycle"; const narrow = () => innerWidth <= 860, place = () => narrow() ? {shift: [0, now === "cycle" ? .40 : .30], room: now === "cycle" ? .94 : 1.02} : {shift: [.40, 0], room: .545};
-  Object.assign(S, place());
-  if (q.has("capture")) { window.demo = {view, data, scene, START, draw: (s, w, h) => { canvas.style.cssText = `width:${w}px;height:${h}px`; view.draw({...START, ...s}, 1); return canvas.toDataURL("image/png"); }}; return; }
-  $(".poster")?.remove();
-  let since = 0, pick = "sink", clip = 0, turned = 0, held = null, rate = 1, seen = true, slow = 0, ratio = Math.min(devicePixelRatio || 1, 2);
-  const steps = $$(".step"), hud = $(".hud"), last = {};
+  const all = films(await fetch("data/fan.json").then(r => r.json())), box = $(".film"), hud = $(".hud"), hold = $(".hold"), steps = $$(".step"), videos = {}, last = {};
+  let now = null, pick = "sink", paused = still;
+  const video = name => videos[name] ??= (() => {
+    const v = document.createElement("video"); Object.assign(v, {muted: true, loop: true, playsInline: true, preload: "auto", poster: `media/${name}.webp`, disablePictureInPicture: true}); v.setAttribute("aria-hidden", "true");
+    for (const [file, type] of [[`${name}.av1.mp4`, 'video/mp4; codecs="av01.0.08M.10"'], [`${name}.mp4`, 'video/mp4; codecs="avc1.640028"']]) v.append(Object.assign(document.createElement("source"), {src: "media/" + file, type}));
+    if (still) v.addEventListener("loadedmetadata", () => { v.currentTime = all[name].poster; }, {once: true});
+    box.append(v); return v;
+  })();
+  const button = () => { hold.hidden = false; hold.classList.toggle("paused", paused); }, play = v => v.play().then(button, e => { if (e.name === "NotAllowedError") { paused = true; button(); } });      // some phones do not start a film by themselves
+  const film = name => {
+    if (name === now) return;
+    const old = now && videos[now], v = video(name); now = name;
+    if (!still) v.currentTime = 0;
+    if (!paused) play(v); else button();
+    for (const e of box.children) e.classList.toggle("on", e === v);
+    if (old) setTimeout(() => { if (now !== old.dataset.name) old.pause(); }, 700);
+    v.dataset.name = name;
+  };
+  const wanted = s => s.dataset.scene === "defects" ? pick : s.dataset.scene;
+  const choose = () => { const mid = innerHeight * (innerWidth <= 860 ? .8 : .55); let best = 0; steps.forEach((s, i) => { if (s.getBoundingClientRect().top < mid) best = i; }); film(wanted(steps[best])); if (steps[best + 1] && scrollY > 0 && !navigator.connection?.saveData) video(wanted(steps[best + 1])); };
+  addEventListener("scroll", choose, {passive: true}); choose();
+  $$(".chips button").forEach(b => b.onclick = () => { pick = b.dataset.field; $$(".chips button").forEach(o => o.setAttribute("aria-pressed", o === b)); film(pick); });
+  hold.onclick = () => { paused = !paused; const v = videos[now]; if (paused) v.pause(); else play(v); button(); };
+  new IntersectionObserver(x => { const v = videos[now]; if (!x[0].isIntersecting) v.pause(); else if (!paused) play(v); }).observe($(".stage"));
   const show = h => {
     const key = JSON.stringify(h); if (last.key === key) return; last.key = key;
     $(".clock", hud).style.display = h.now ? "" : "none"; $(".now", hud).textContent = h.now ?? ""; $(".what", hud).textContent = h.what ?? ""; $(".more", hud).textContent = h.more ?? "";
     $(".bar", hud).style.display = h.done === undefined ? "none" : ""; if (h.done !== undefined) $(".bar i", hud).style.transform = `scaleX(${clamp(h.done)})`;
     const l = $(".scale", hud); l.style.display = h.legend ? "" : "none"; if (h.legend) { $("i", l).style.background = gradient(h.legend.ramp); $(".title", l).textContent = h.legend.title; $(".lo", l).textContent = h.legend.lo; $(".hi", l).textContent = h.legend.hi; }
   };
-  const choose = () => { const mid = innerHeight * (narrow() ? .8 : .55); let best = steps[0]; for (const s of steps) if (s.getBoundingClientRect().top < mid) best = s; const name = best.dataset.scene; if (name !== now) { now = name; since = performance.now(); } };
-  addEventListener("scroll", choose, {passive: true}); choose();
-  $$(".chips button").forEach(b => b.onclick = () => { pick = b.dataset.field; $$(".chips button").forEach(o => o.setAttribute("aria-pressed", o === b)); });
-  canvas.onpointerdown = e => { held = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); rate = 0; };
-  canvas.onpointermove = e => { if (!held) return; S.yaw -= (e.clientX - held[0]) * .007; turned = clamp(turned + (e.clientY - held[1]) * .005, -1.2, .9); held = [e.clientX, e.clientY]; };
-  canvas.onpointerup = canvas.onpointercancel = () => { held = null; };
-  canvas.onkeydown = e => { const d = {ArrowLeft: [.12, 0], ArrowRight: [-.12, 0], ArrowUp: [0, .08], ArrowDown: [0, -.08]}[e.key]; if (d && (d[0] || e.shiftKey)) { e.preventDefault(); rate = 0; S.yaw += d[0]; turned = clamp(turned + d[1], -1.2, .9); } };
-  new IntersectionObserver(x => { seen = x[0].isIntersecting; }).observe($(".stage"));
-  since = performance.now(); let before = since, first = true;
-  const frame = time => {
-    requestAnimationFrame(frame);
-    const dt = Math.min(.05, (time - before) / 1000); const took = time - before; before = time;
-    if (!seen || document.hidden) return;
-    if (took > 45 && took < 400) { if (++slow > 25 && ratio > .6) { ratio *= .75; slow = 0; } } else slow = Math.max(0, slow - .2);
-    const s = (time - since) / 1000, d = scene[now](still ? (now === "warp" ? Math.PI / 1.15 : now === "cycle" ? 5.3 : 6.9) : s, pick), k = first ? 1 : 1 - Math.exp(-dt * 4.2); first = false;
-    const {spin = 0, sway, ...set} = d.set, {clip: wanted = 0, field, range, ...go} = d.go; Object.assign(S, set); Object.assign(go, place());
-    if (field && field !== S.field && S.fieldMix > .03) go.fieldMix = 0; else if (field) { S.field = field; S.range = range; }
-    for (const [n, v] of Object.entries(go)) S[n] = Array.isArray(v) ? v.map((x, i) => S[n][i] + (x - S[n][i]) * k) : S[n] + (v - S[n]) * k;
-    clip += (wanted - clip) * k; S.clipY = clip < .01 ? -999 : -62 + 62 * clip;
-    if (!held) rate += (1 - rate) * (1 - Math.exp(-dt * .5));
-    if (sway) { const to = sway[0] + sway[1] * Math.sin(s * .35), w = 2 * Math.PI; const gap = ((to - S.yaw) % w + 1.5 * w) % w - w / 2; if (!held) S.yaw += gap * k * .6 * rate; } else if (!held && !still) S.yaw += spin * dt * rate;
-    if (!held) turned *= Math.exp(-dt * .25 * rate);
-    S.clock = still ? 0 : time / 1000;
-    const pitch = S.pitch; S.pitch = clamp(pitch + turned, -1.35, 1.45); view.draw(S, ratio); S.pitch = pitch;
-    show(d.hud);
-  };
-  requestAnimationFrame(frame);
+  const tick = () => { requestAnimationFrame(tick); const v = videos[now], f = all[now]; show(f.hud(v.readyState < 2 ? f.poster : v.currentTime % f.length, say)); };
+  tick();
 }
-start().catch(e => { console.warn(e); $(".hud").style.display = "none"; root.classList.add("plain"); });
+start().catch(e => { console.warn(e); $(".hud").style.display = "none"; });
 
 // the results page, loaded when asked for
 $(".live button").onclick = e => { const f = document.createElement("iframe"); f.src = "demo/fan.html#field=fill_time_s"; f.title = "MoldSolve results page"; e.currentTarget.replaceWith(f); };

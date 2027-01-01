@@ -31,20 +31,20 @@
 
 <div class="story" id="top">
   <div class="stage">
-    <canvas id="gl" tabindex="0" aria-label="3-D view of the simulated fan rotor; drag to turn it"></canvas>
-    <img class="poster" src="media/poster.webp" alt="A fan rotor while hot plastic fills it, coloured by the simulation">
+    <div class="film"><img class="on" src="media/cycle.webp" width="1120" height="840" alt="A fan rotor while hot plastic fills it, coloured by the simulation"></div>
     <div class="hud" aria-hidden="true">
       <div class="clock row"><b class="now"></b><span class="what"></span><span class="more"></span></div>
       <div class="bar"><i></i></div>
       <div class="scale"><span class="title"></span><i></i><div class="row"><span class="lo"></span><span class="hi"></span></div></div>
     </div>
+    <button class="hold" type="button" hidden><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path class="bars" d="M3 2h3v10H3zM8 2h3v10H8z"/><path class="play" d="M3 1.5v11l9-5.5z"/></svg><span class="en">Pause</span><span class="zh">暫停</span><span class="en off">Play</span><span class="zh off">播放</span></button>
   </div>
   <div class="steps">
     <section class="step" data-scene="cycle"><div>
       <h1><span class="en">See the plastic flow before you cut the&nbsp;steel</span><span class="zh">開模之前，<span style="white-space: nowrap">先看塑膠怎麼流</span></span></h1>
       <p class="sub"><span class="en">MoldSolve calculates a whole injection-moulding cycle in 3-D: filling, packing, mould cooling, residual stress and warpage. It is open source and runs on a laptop or an NVIDIA GPU.</span><span class="zh">MoldSolve 以真三維計算完整的射出成型週期：充填、保壓、模具冷卻、殘留應力與翹曲。開放原始碼，筆電或 NVIDIA GPU 都能跑。</span></p>
       <div class="go"><a class="btn main" href="#install"><span class="en">Install it</span><span class="zh">開始安裝</span></a><a class="btn" href="https://github.com/gclinian/moldsolve"><span class="en">Source on GitHub</span><span class="zh">GitHub 原始碼</span></a></div>
-      <p class="small"><span class="en">What you see is the result of a run, not an illustration: a made-up fan rotor of ABS, 120&nbsp;mm across, <i data-v="cells">1,017,662</i> cells. Drag to turn it.</span><span class="zh">畫面是實際計算的結果，不是示意動畫：虛構的 ABS 風扇葉輪，直徑 120&nbsp;mm，<i data-v="cells">1,017,662</i> 格。可以拖曳旋轉。</span></p>
+      <p class="small"><span class="en">What you see is the result of a run, not an illustration: a made-up fan rotor of ABS, 120&nbsp;mm across, <i data-v="cells">1,017,662</i> cells. You can turn it yourself in the <a href="#result">results page</a> below.</span><span class="zh">畫面是實際計算的結果，不是示意動畫：虛構的 ABS 風扇葉輪，直徑 120&nbsp;mm，<i data-v="cells">1,017,662</i> 格。想自己轉動模型，可以打開下面的<a href="#result">結果頁</a>。</span></p>
     </div></section>
 
     <section class="step card" data-scene="fill"><div>

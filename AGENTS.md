@@ -20,7 +20,7 @@ Three rules:
 ## Changing it
 
 - `src/moldsolve/core/`: the solvers, kernels in NVIDIA Warp. `case.py`: one run from a case file. `schema.py`: what a case file may contain, in one place; new entries and new results go there, and the tests check that they are explained. `cli.py`, `survey.py`, `query.py`, `picture.py`, `study.py`, `server.py`: the commands. `reference/`: older solvers in JAX, only for the tests.
-- `site/`: the web page (GitHub Pages). Its numbers and colours come from a run of `examples/fan`; `site/make_data.py`, `make_media.mjs` and `make_media.py` write them. Do not type numbers into it by hand.
+- `site/`: the web page (GitHub Pages). Its films, pictures and numbers come from a run of `examples/fan` and are made beforehand: `site/make_data.py` packs the run, `make_media.mjs` and `make_media.py` draw it (`scenes.js` is the script of the films, `viewer.js` the drawing). The page only plays them. Do not type numbers into it by hand.
 - `docs/method.md` has the equations and what is not modelled.
 - Tests: `pip install -e ".[reference,dev]"`, then `python -m pytest`. All of them take some minutes; `tests/test_cli.py` and `tests/test_shape.py` take seconds. Do not loosen a limit to make a test pass.
 - A kernel is a closure over its data types. Do not write `from __future__ import annotations` in a module with such kernels: Warp reads the annotations.

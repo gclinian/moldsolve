@@ -1,4 +1,4 @@
-"""Labels the frames of make_media.mjs and packs them: media/fan.webp (animation for the README), fields.webp, card.jpg and poster.webp."""
+"""Labels the frames of `make_media.mjs pictures` and packs them: media/fan.webp (animation for the README), fields.webp and card.jpg."""
 import json
 import sys
 from pathlib import Path
@@ -25,7 +25,7 @@ for i, (head, value, *rest) in enumerate(about["labels"]):
     note = f"MoldSolve   {about['cells']:,} cells"
     ImageDraw.Draw(f).text((f.width - 26, 24), note, INK2, font(14), anchor="ra")
     frames.append(f)
-frames[0].save(HERE / "fan.webp", save_all=True, append_images=frames[1:], duration=round(1000 / about["fps"]), loop=0, quality=62, method=5)
+frames[0].save(HERE / "fan.webp", save_all=True, append_images=frames[1:], duration=round(1000 / about["fps"]), loop=0, quality=54, method=5)
 
 stills = [("weld", "Weld lines", "where the fronts of neighbouring blades met"), ("sink", "Sink marks and voids", "thick joints stay hot and lack plastic"), ("mould", "Mould", "temperature and cooling channels"), ("warp", "Warpage", "40 times larger, glass: the intended shape")]
 sheet = Image.new("RGB", (1680, 1060), (5, 7, 11))
@@ -39,6 +39,5 @@ d.text((60, 205), "MoldSolve", INK, font(74, True))
 for i, line in enumerate(("Injection moulding in 3-D:", "filling, packing, cooling, warpage.", "Open source, on your GPU.")):
     d.text((62, 318 + 42 * i), line, INK2, font(27))
 card.save(HERE / "card.jpg", quality=90)
-Image.open(FRAMES / "poster.png").convert("RGB").save(HERE / "poster.webp", quality=80, method=6)
 for f in sorted(HERE.iterdir()):
     print(f"{f.name}: {f.stat().st_size / 1e3:.0f} kB")

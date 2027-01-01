@@ -6,7 +6,7 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 
 [![A fan rotor is filled, packed and cooled; then the temperature of its mould and the warped part](site/media/fan.webp)](https://gclinian.github.io/moldsolve/)
 
-*A run of MoldSolve, drawn by the viewer of the web page: a made-up fan rotor of ABS, 120 mm across, with three pin gates, a brass bush and cooling channels that follow the part; <!--cells-->1,017,662<!----> cells. [`examples/fan`](examples/fan/case.yaml) calculates it again.*
+*A run of MoldSolve, drawn beforehand from its results: a made-up fan rotor of ABS, 120 mm across, with three pin gates, a brass bush and cooling channels that follow the part; <!--cells-->1,017,662<!----> cells. [`examples/fan`](examples/fan/case.yaml) calculates it again.*
 
 [中文說明](README.zh-TW.md) · [Method](docs/method.md) · [Case file](docs/case_file.md) · [Comparison with experiments](docs/validation.md) · [Speed](docs/performance.md) · [Changes](CHANGELOG.md)
 

@@ -1,4 +1,4 @@
-"""Packs a finished run of examples/fan for the web page: data/fan.json and data/fan.bin.gz.
+"""Packs a finished run of examples/fan: data/fan.json with the numbers for the web page, and build/fan.bin.gz with the shape and its colours, from which make_media.mjs draws the films.
 
     python examples/fan/make_stl.py && moldsolve run examples/fan/case.yaml && moldsolve run examples/fan/case.yaml --cell 0.3333
     cp examples/fan/results/fan.html site/demo/ && python site/make_data.py examples/fan/results/fan_cell0.3333.json
@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 from scipy.ndimage import distance_transform_edt
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, diags
 from scipy.spatial import cKDTree
 
 from moldsolve.materials import load_yaml
@@ -29,22 +29,34 @@ from make_stl import TOP, fan, surface  # noqa: E402
 CELLS = {"fill": "fill_time_s", "solid": "solid_after_s", "sink": "missing_depth_um", "stress": "von_mises_MPa", "weld": "weld_line_meeting_angle_deg", "eject": "temperature_at_ejection_C"}
 
 
-def near(points, places, values, reach, k=16):
-    """Mean of the values around each point, weighted with the distance. Only places with a value count."""
+def near(points, places, values, reach, k=40):
+    """Values at the points from a plane laid through those around each, weighted with the distance; never beyond them. A mean alone would show the steps of the cells where the values
+    change fast towards the wall. Only places with a value count."""
     ok = np.isfinite(values)
-    d, i = cKDTree(places[ok]).query(points, k=k)
-    w = np.exp(-((d / reach) ** 2)) + 1e-12
-    return (w * values[ok][i]).sum(1) / w.sum(1)
+    tree, places, values, out = cKDTree(places[ok]), places[ok], values[ok], np.empty(len(points))
+    for a in range(0, len(points), 50000):
+        here = points[a:a + 50000]
+        d, i = tree.query(here, k=k, workers=8)
+        w, v = np.exp(-((d / reach) ** 2)) + 1e-12, values[i]
+        x = np.concatenate([np.ones((*d.shape, 1)), (places[i] - here[:, None]) / reach], 2)
+        A = np.einsum("nki,nk,nkj->nij", x, w, x) + 1e-3 * w.sum(1)[:, None, None] * np.diag([0.0, 1.0, 1.0, 1.0])
+        out[a:a + 50000] = np.clip(np.linalg.solve(A, np.einsum("nki,nk,nk->ni", x, w, v)[..., None])[:, 0, 0], v.min(1), v.max(1))
+    return out
 
 
-def even(points, triangles, rounds=6):
-    """Spread the points evenly over the surface, so that its outline has no teeth."""
-    n, e = len(points), np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
+def neighbours(n, triangles):
+    """Matrix that gives every point of the surface the mean of its neighbours."""
+    e = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
     links = coo_matrix((np.ones(len(e)), e.T), (n, n)).tocsr()
     links = ((links + links.T) > 0).astype(float)
-    count, d = np.asarray(links.sum(1)), 1e-3
+    return diags(1 / np.asarray(links.sum(1)).ravel()) @ links
+
+
+def even(points, mean, rounds=6):
+    """Spread the points evenly over the surface, so that its outline has no teeth."""
+    d = 1e-3
     for _ in range(rounds):
-        points = points + 0.6 * (links @ points / count - points)
+        points = points + 0.6 * (mean @ points - points)
         for _ in range(2):                                       # back onto the surface
             g = np.stack([fan(*(points + d * k).T) - fan(*(points - d * k).T) for k in np.eye(3)], axis=1) / (2 * d)
             points = points - np.clip(fan(*points.T)[:, None] * g / np.maximum((g**2).sum(1), 0.25)[:, None], -0.3, 0.3)
@@ -62,13 +74,16 @@ def rectilinear(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("result")
-    ap.add_argument("--h", type=float, default=0.75, help="size of the squares of the surface mesh, mm")
+    ap.add_argument("--h", type=float, default=0.4, help="size of the squares of the surface mesh, mm")
     a = ap.parse_args()
     run = Result(a.result)
     s, cell = run.summary, float(np.mean(run._data["spacing_mm"]))
     points, triangles = surface(fan, (-62, -62, -2), (62, 62, 27), a.h)
-    points, d = even(points, triangles), 1e-3
-    normal = np.stack([fan(*(points + d * e).T) - fan(*(points - d * e).T) for e in np.eye(3)], axis=1)
+    mean = neighbours(len(points), triangles)
+    points = even(points, mean)
+    face = np.cross(points[triangles[:, 1]] - points[triangles[:, 0]], points[triangles[:, 2]] - points[triangles[:, 0]])
+    normal = np.stack([np.bincount(triangles.ravel(), np.repeat(face[:, a], 3), len(points)) for a in range(3)], axis=1)      # of the triangles: the distance function has creases
+    normal += mean @ normal
     normal /= np.linalg.norm(normal, axis=1)[:, None]
     below = points - 0.5 * normal                                # inside the wall, under the surface
     out, about = {}, {}
@@ -78,7 +93,10 @@ def main():
             v = np.where(np.isfinite(v), np.clip((180 - v) / 180, 0, 1), 0)
         elif key == "solid":
             v = np.where(np.isfinite(v), v, s["ejection_s"] if "ejection_s" in s else np.nanmax(v))
-        out[key] = near(below, x, v, 1.2 * cell if key != "sink" else 1.6 * cell)
+        out[key] = near(below, x, v, (2.0 if key in ("sink", "solid") else 1.5) * cell)
+        if key == "solid":                                       # some tenths of a millimetre along the surface: the outer wall is made of steps, which lie at different depths
+            for _ in range(8):
+                out[key] = 0.5 * (out[key] + mean @ out[key])
         about[key] = {"lo": float(out[key].min()), "hi": float(out[key].max())}
     d3 = run._data
     from moldsolve.grid import Spacing
@@ -105,7 +123,7 @@ def main():
     q = np.round(points / 70 * 32767).astype("<i2")
     for i, n in enumerate("xyz"):
         put(n, step(q[:, i]), delta=True)
-        put("n" + n, np.round(normal[:, i] * 127).astype("i1"))
+        put("n" + n, np.round(normal[:, i] * 32767).astype("<i2"))
     for key, x in out.items():
         c, lo, hi = coded(x, 16 if key == "fill" else 8)
         put(key, step(c) if key == "fill" else c, lo=lo, hi=hi, **({"delta": True} if key == "fill" else {}))
@@ -121,7 +139,8 @@ def main():
     put("i1", t[:, 1] - t[:, 0])
     put("i2", t[:, 2] - t[:, 0])
 
-    meta = {"points": len(points), "triangles": len(t), "top": TOP, "unit_mm": 70, "layout": layout}
+    ranges = {k: [about[k]["lo"], about[k]["hi"]] for k in ("sink", "stress")} | {"warp": [0.0, float(np.linalg.norm(warp, axis=1).max())]}
+    meta = {"points": len(points),"ranges": ranges,  "triangles": len(t), "top": TOP, "unit_mm": 70, "layout": layout}
     tool = Path(a.result).with_name(Path(a.result).name.removesuffix(".json") + "_tool.vtr")
     if tool.is_file():                                           # the temperature of the mould in the plane y = 0
         (ex, ey, ez), f = rectilinear(tool)
@@ -158,8 +177,9 @@ def main():
                        "pack": {"t": few(h["pack"]["t"], j), "solid": few(h["pack"]["solid"], j), "gate_MPa": few(h["pack"]["p_gate"], j, 1e-6), "max_MPa": few(h["pack"]["p_max"], j, 1e-6)}}
     (HERE / "data").mkdir(exist_ok=True)
     (HERE / "data/fan.json").write_text(json.dumps(meta, separators=(",", ":")))
-    (HERE / "data/fan.bin.gz").write_bytes(gzip.compress(b"".join(blocks), 9, mtime=0))
-    print(f"{len(points)} points, {len(t)} triangles, {(HERE / 'data/fan.bin.gz').stat().st_size / 1e6:.2f} MB")
+    (HERE / "build").mkdir(exist_ok=True)
+    (HERE / "build/fan.bin.gz").write_bytes(gzip.compress(b"".join(blocks), 6, mtime=0))
+    print(f"{len(points)} points, {len(t)} triangles, {(HERE / 'build/fan.bin.gz').stat().st_size / 1e6:.2f} MB")
     figures(s)
 
 
