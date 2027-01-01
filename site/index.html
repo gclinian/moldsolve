@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoldSolve – open-source injection-moulding simulation in 3-D</title>
+<meta name="description" content="Filling, packing, cooling and warpage of injection-moulded parts, calculated in 3-D on a GPU. Open source, GPL-3.0.">
+<meta property="og:title" content="MoldSolve – open-source injection-moulding simulation in 3-D">
+<meta property="og:description" content="Filling, packing, cooling and warpage of injection-moulded parts, calculated in 3-D on a GPU. Open source.">
+<meta property="og:image" content="https://gclinian.github.io/moldsolve/media/card.jpg">
+<meta property="og:url" content="https://gclinian.github.io/moldsolve/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#05070b">
+<link rel="icon" href="media/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="page.js"></script>
+</head>
+<body>
+<header>
+  <a class="name" href="#top"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V5l9 8 9-8v16h-5v-6l-4 3.6L8 15v6z" fill="#ff8a3d"/></svg>MoldSolve</a>
+  <nav>
+    <a href="#result"><span class="en">Results page</span><span class="zh">結果頁</span></a>
+    <a href="#accuracy"><span class="en">Accuracy</span><span class="zh">準確度</span></a>
+    <a href="#speed"><span class="en">Speed</span><span class="zh">速度</span></a>
+    <a href="#agents"><span class="en">AI agents</span><span class="zh">AI agent</span></a>
+    <a href="#install"><span class="en">Install</span><span class="zh">安裝</span></a>
+    <a class="keep" href="https://github.com/gclinian/moldsolve">GitHub</a>
+  </nav>
+  <button id="lang" type="button">中文</button>
+</header>
+
+<div class="story" id="top">
+  <div class="stage">
+    <canvas id="gl" tabindex="0" aria-label="3-D view of the simulated fan rotor; drag to turn it"></canvas>
+    <img class="poster" src="media/poster.webp" alt="A fan rotor while hot plastic fills it, coloured by the simulation">
+    <div class="hud" aria-hidden="true">
+      <div class="clock row"><b class="now"></b><span class="what"></span><span class="more"></span></div>
+      <div class="bar"><i></i></div>
+      <div class="scale"><span class="title"></span><i></i><div class="row"><span class="lo"></span><span class="hi"></span></div></div>
+    </div>
+  </div>
+  <div class="steps">
+    <section class="step" data-scene="cycle"><div>
+      <h1><span class="en">See the plastic flow before you cut the&nbsp;steel</span><span class="zh">開模之前，先看塑膠怎麼流</span></h1>
+      <p class="sub"><span class="en">MoldSolve calculates a whole injection-moulding cycle in 3-D: filling, packing, mould cooling, residual stress and warpage. It is open source and runs on a laptop or an NVIDIA GPU.</span><span class="zh">MoldSolve 以真三維計算完整的射出成型週期：充填、保壓、模具冷卻、殘留應力與翹曲。開放原始碼，筆電或 NVIDIA GPU 都能跑。</span></p>
+      <div class="go"><a class="btn main" href="#install"><span class="en">Install it</span><span class="zh">開始安裝</span></a><a class="btn" href="https://github.com/gclinian/moldsolve"><span class="en">Source on GitHub</span><span class="zh">GitHub 原始碼</span></a></div>
+      <p class="small"><span class="en">What you see is the result of a run, not an illustration: a made-up fan rotor of ABS, 120&nbsp;mm across, <i data-v="cells">300,946</i> cells. Drag to turn it.</span><span class="zh">畫面是實際計算的結果，不是示意動畫：虛構的 ABS 風扇葉輪，直徑 120&nbsp;mm，<i data-v="cells">300,946</i> 格。可以拖曳旋轉。</span></p>
+    </div></section>
+
+    <section class="step card" data-scene="fill"><div>
+      <p class="n"><span class="en">Filling</span><span class="zh">充填</span></p>
+      <h2><span class="en">Where the melt goes, and where its fronts meet</span><span class="zh">料流往哪裡走，在哪裡相遇</span></h2>
+      <p class="sub"><span class="en">Three pin gates feed the hub. The blades carry the melt out to the ring, where the streams from neighbouring blades meet in nine weld lines; three more lie between the gates. You get their place, angle and temperature, the air traps, and the pressure and clamp force the machine needs.</span><span class="zh">三個針點澆口把塑料送進輪轂，再由葉片帶到外環；相鄰葉片的料流在外環相遇，形成九條縫合線，澆口之間另有三條。結果包含縫合線的位置、角度與溫度、包風位置，以及機台需要的壓力與鎖模力。</span></p>
+      <div class="facts"><div><b><i data-v="pressure">28</i> MPa</b><span class="en">highest pressure at the gates</span><span class="zh">澆口最高壓力</span></div><div><b><i data-v="clamp">371</i> kN</b><span class="en">clamp force</span><span class="zh">鎖模力</span></div></div>
+    </div></section>
+
+    <section class="step card" data-scene="cool"><div>
+      <p class="n"><span class="en">Packing and cooling</span><span class="zh">保壓與冷卻</span></p>
+      <h2><span class="en">How long to hold, when to open</span><span class="zh">保壓多久，何時開模</span></h2>
+      <p class="sub"><span class="en">Plastic shrinks as it cools, and more melt follows until the gates freeze. The run tells when that happens, which place stays melt the longest, and how much plastic is missing in the end. The brass bush in the hub warms up with the plastic around it.</span><span class="zh">塑料冷卻時收縮，熔膠持續補進，直到澆口凝固。計算會告訴你凝固的時間、哪裡最後固化，以及最後缺了多少料。輪轂裡的黃銅軸襯會隨著周圍的塑膠升溫。</span></p>
+      <div class="facts"><div><b><i data-v="frozen">18.5</i> s</b><span class="en">gates frozen</span><span class="zh">澆口凝固</span></div><div><b><i data-v="solid">22.7</i> s</b><span class="en">last place solid</span><span class="zh">最後固化處</span></div></div>
+    </div></section>
+
+    <section class="step card" data-scene="mould"><div>
+      <p class="n"><span class="en">Mould</span><span class="zh">模具</span></p>
+      <h2><span class="en">Cooling channels of any shape</span><span class="zh">任意形狀的冷卻水道</span></h2>
+      <p class="sub"><span class="en">Straight, bent or conformal: here two rings follow the blades and a third channel rises into the core of the hub. The mould heats up over many cycles until it repeats itself; MoldSolve finds that state directly.</span><span class="zh">直的、彎的或隨形的水道都可以：這裡兩圈水道沿著葉片，另一條伸進輪轂的模仁。模具經過許多週期才會達到穩定，MoldSolve 直接求出那個狀態。</span></p>
+      <div class="facts"><div><b><i data-v="steel">50 to 70</i> °C</b><span class="en">steel at the start of a cycle</span><span class="zh">週期開始時的鋼材</span></div><div><b><i data-v="mouldcells">8.4</i> M</b><span class="en">cells in the mould</span><span class="zh">模具格數（百萬）</span></div></div>
+    </div></section>
+
+    <section class="step card" data-scene="defects"><div>
+      <p class="n"><span class="en">Defects</span><span class="zh">缺陷</span></p>
+      <h2><span class="en">Find the weak places early</span><span class="zh">提早找出弱點</span></h2>
+      <p class="sub"><span class="en">Where blades join the ring the plastic is thicker, stays hot longer and sinks. Look at the same part in three ways:</span><span class="zh">葉片與外環相接的地方比較厚，冷得慢，因此產生凹痕。用三種方式看同一個零件：</span></p>
+      <div class="chips"><button type="button" data-field="sink" aria-pressed="true"><span class="en">Sink marks and voids</span><span class="zh">凹痕與空孔</span></button><button type="button" data-field="weld" aria-pressed="false"><span class="en">Weld lines</span><span class="zh">縫合線</span></button><button type="button" data-field="stress" aria-pressed="false"><span class="en">Residual stress</span><span class="zh">殘留應力</span></button></div>
+    </div></section>
+
+    <section class="step card" data-scene="warp"><div>
+      <p class="n"><span class="en">Warpage</span><span class="zh">翹曲</span></p>
+      <h2><span class="en">The shape that comes out of the mould</span><span class="zh">脫模之後真正的形狀</span></h2>
+      <p class="sub"><span class="en">Frozen-in stress bends the part when the mould lets go. Here the movement is drawn up to 40 times larger; the glass outline is the shape you designed.</span><span class="zh">凍結在裡面的應力，在脫模後讓零件彎曲。這裡把變形最多放大 40 倍；玻璃般的輪廓是原本設計的形狀。</span></p>
+      <div class="facts"><div><b><i data-v="warp">0.14</i> mm</b><span class="en">largest deviation</span><span class="zh">最大偏差</span></div><div><b><i data-v="shrink">0.47</i> %</b><span class="en">mean shrinkage</span><span class="zh">平均收縮率</span></div></div>
+      <p class="small"><span class="en">Use warpage to compare variants. It has not been checked against a measured part yet.</span><span class="zh">翹曲適合用來比較不同方案，目前還沒有與實測零件比對過。</span></p>
+    </div></section>
+  </div>
+</div>
+
+<main>
+  <section id="result">
+    <div class="head"><h2><span class="en">Every run writes this page</span><span class="zh">每次計算都會產生這樣的結果頁</span></h2>
+    <p class="sub"><span class="en">One HTML file with the part in 3-D, all fields, sections, the filling as an animation, curves, and remarks in plain words. Send it by mail; it needs no viewer. This is the page of the run that you saw above.</span><span class="zh">一個 HTML 檔，包含三維零件、所有物理量、剖面、充填動畫、曲線與白話的說明。可以直接寄給別人，不需要安裝檢視軟體。這就是上面那次計算的結果頁。</span></p></div>
+    <div class="live box"><button type="button" style="background-image:url(media/results.webp)"><span class="btn"><span class="en">Open it here (<i data-v="pagemb">10.0</i> MB)</span><span class="zh">在這裡打開（<i data-v="pagemb">10.0</i> MB）</span></span></button></div>
+  </section>
+
+  <section id="accuracy">
+    <div class="head"><h2><span class="en">Compared with experiments</span><span class="zh">與實驗比對</span></h2>
+    <p class="sub"><span class="en">Pressure inside the cavity while a polystyrene plate is packed and cools, at two sensors. Nothing was fitted to the points, but two inputs differ from what the paper prints, and the measured values were known beforehand.</span><span class="zh">聚苯乙烯平板保壓與冷卻時，模穴內兩個感測器的壓力。沒有任何參數是為了貼合這些點而調整的，但有兩個輸入值與論文所寫不同，而且事先就知道量測值。</span></p></div>
+    <div class="two">
+      <div class="plot box"><h3><span class="en">41 mm from the entrance</span><span class="zh">距入口 41 mm</span></h3><p class="small">MPa</p><div id="p3"></div></div>
+      <div class="plot box"><h3><span class="en">110 mm from the entrance</span><span class="zh">距入口 110 mm</span></h3><p class="small">MPa</p><div id="p4"></div></div>
+    </div>
+    <p class="keys" style="margin:12px 2px 26px"><span><svg viewBox="0 0 22 10"><circle cx="11" cy="5" r="4" fill="none" stroke="#eef3fa" stroke-width="1.5"/></svg><span class="en">measured, <a href="https://doi.org/10.1002/pen.10585">Zoetelief et al. 1996</a></span><span class="zh">量測，<a href="https://doi.org/10.1002/pen.10585">Zoetelief 等人 1996</a></span></span><span><svg viewBox="0 0 22 10"><path d="M0 5h22" stroke="#57a5ff" stroke-width="2.4"/></svg><span class="en">calculated</span><span class="zh">計算</span></span></p>
+    <div class="box"><table>
+      <tr><th><span class="en">Cavity pressure, three materials</span><span class="zh">模穴壓力，三種材料</span></th><td><span class="en">1 to 5 MPa rms at peaks of 43 to 59 MPa</span><span class="zh">均方根誤差 1 到 5 MPa，峰值 43 到 59 MPa</span></td></tr>
+      <tr><th><span class="en">Shrinkage, 11 conditions</span><span class="zh">收縮率，11 種條件</span></th><td><span class="en">0.12 and 0.16 percentage points rms, measured 0.27 to 0.68 %. The effect of the packing pressure comes out too small</span><span class="zh">均方根誤差 0.12 與 0.16 個百分點，量測值 0.27 到 0.68 %。保壓壓力的影響算得偏小</span></td></tr>
+      <tr><th><span class="en">Direction of glass fibres</span><span class="zh">玻璃纖維的方向</span></th><td><span class="en">0.09 to 0.15 rms, where two measured disks differ by 0.05 to 0.11</span><span class="zh">均方根誤差 0.09 到 0.15；兩片實測圓盤彼此也相差 0.05 到 0.11</span></td></tr>
+      <tr><th><span class="en">Residual stress</span><span class="zh">殘留應力</span></th><td><span class="en">right shape, but 1.4 to 2.4 times too high at the peak</span><span class="zh">分布形狀正確，但峰值高估 1.4 到 2.4 倍</span></td></tr>
+      <tr><th><span class="en">Warpage of a real part, metal inserts, commercial software</span><span class="zh">實際零件的翹曲、金屬嵌件、商用軟體</span></th><td><span class="en">not compared yet</span><span class="zh">尚未比對</span></td></tr>
+    </table></div>
+    <p class="small" style="margin-top:16px"><a href="https://github.com/gclinian/moldsolve/blob/main/docs/validation.md"><span class="en">All comparisons, with every choice that was made after seeing the data</span><span class="zh">完整的比對，包含看過數據後所做的每個選擇</span></a></p>
+  </section>
+
+  <section id="speed">
+    <div class="head"><h2><span class="en">A whole cycle in 22 seconds</span><span class="zh">完整週期只要 22 秒</span></h2>
+    <p class="sub"><span class="en">Filling, packing, cooling and warpage of the tray example with 303,360 cells and a fixed mould temperature. The solvers are written in NVIDIA Warp, and the same code runs on the CPU.</span><span class="zh">托盤範例，303,360 格，固定模溫，包含充填、保壓、冷卻與翹曲。求解器以 NVIDIA Warp 撰寫，同一份程式也能在 CPU 上執行。</span></p></div>
+    <div class="plot box" style="padding:26px 24px">
+      <svg viewBox="0 0 1000 128" role="img" aria-label="RTX 4090: 22 seconds. Eight CPU cores: 167 seconds">
+        <text class="v" x="0" y="34" font-size="15">RTX 4090</text><rect x="150" y="16" width="98" height="26" rx="4" fill="#57a5ff"/><text class="v" x="260" y="34">22 s</text>
+        <text class="v" x="0" y="92"><tspan class="en">8 CPU cores</tspan><tspan class="zh">8 個 CPU 核心</tspan></text><rect x="150" y="74" width="745" height="26" rx="4" fill="#46566c"/><text class="v" x="907" y="92">167 s</text>
+      </svg>
+    </div>
+    <p class="small" style="margin-top:14px"><span class="en">The rotor on this page: <i data-v="cells">300,946</i> cells in the part, <i data-v="fantime">41 s</i> for filling, packing, cooling and warpage, and <i data-v="mouldtime">2.1 minutes</i> for its mould with <i data-v="mouldcells">8.4</i> million cells, on an RTX 4090 that was doing other work at the same time.</span><span class="zh">本頁的葉輪：零件 <i data-v="cells">300,946</i> 格，充填、保壓、冷卻與翹曲共 <i data-v="fantimezh">41 秒</i>；<i data-v="mouldcells">8.4</i> 百萬格的模具 <i data-v="mouldtimezh">2.1 分鐘</i>。使用的 RTX 4090 同時還在執行其他工作。</span> <a href="https://github.com/gclinian/moldsolve/blob/main/docs/performance.md"><span class="en">More timings</span><span class="zh">更多計時</span></a></p>
+  </section>
+
+  <section id="does">
+    <div class="head"><h2><span class="en">What it covers</span><span class="zh">涵蓋的功能</span></h2></div>
+    <div class="grid">
+      <div><h3><span class="en">STL or STEP in</span><span class="zh">讀取 STL 或 STEP</span></h3><p><span class="en">No meshing by hand. Give a cell size, or let the program suggest one.</span><span class="zh">不必手動建網格。給一個格子大小，或讓程式建議。</span></p></div>
+      <div><h3><span class="en">Several gates</span><span class="zh">多個澆口</span></h3><p><span class="en">Each with its own opening time; switch-over by volume, time or pressure; machine limit.</span><span class="zh">各自的開啟時間；依體積、時間或壓力切換保壓；機台壓力上限。</span></p></div>
+      <div><h3><span class="en">Crystallisation</span><span class="zh">結晶</span></h3><p><span class="en">Kinetics after Schneider and Nakamura, with heat, volume and viscosity.</span><span class="zh">Schneider 與 Nakamura 動力學，包含潛熱、體積與黏度的影響。</span></p></div>
+      <div><h3><span class="en">Short fibres</span><span class="zh">短纖維</span></h3><p><span class="en">Orientation during filling, then stiffness and shrinkage in each direction.</span><span class="zh">充填時的配向，以及各方向的剛性與收縮。</span></p></div>
+      <div><h3><span class="en">Metal inserts</span><span class="zh">金屬嵌件</span></h3><p><span class="en">Their temperature, the flow around them, and the stress because they do not shrink along.</span><span class="zh">嵌件的溫度、周圍的料流，以及因為不隨塑料收縮而產生的應力。</span></p></div>
+      <div><h3><span class="en">Mould cooling</span><span class="zh">模具冷卻</span></h3><p><span class="en">Channels that are straight, bent or given as a surface, with the film coefficient from the flow rate.</span><span class="zh">直的、彎的或以曲面給定的水道，由流量求熱傳係數。</span></p></div>
+      <div><h3><span class="en">Studies</span><span class="zh">參數研究</span></h3><p><span class="en">Many variants at once, and which setting changes what.</span><span class="zh">一次計算多個方案，並指出哪個設定影響什麼。</span></p></div>
+      <div><h3><span class="en">Optimisation</span><span class="zh">最佳化</span></h3><p><span class="en">The settings with the least warpage, or any other goal, under your limits, in few runs.</span><span class="zh">在你給的限制內，用少量計算找出翹曲最小（或其他目標最佳）的設定。</span></p></div>
+      <div><h3><span class="en">Open files</span><span class="zh">開放的檔案</span></h3><p><span class="en">JSON, NumPy and ParaView, besides the results page. Every material value names its source.</span><span class="zh">除了結果頁，還有 JSON、NumPy 與 ParaView 檔。每個材料數值都註明來源。</span></p></div>
+    </div>
+    <p class="small"><span class="en">Not there yet: two-component parts, runner networks, venting, jetting, birefringence, a large material database. Inclined walls are made of small steps.</span><span class="zh">還沒有的：雙料成型、流道網路、排氣、噴流、雙折射、大型材料庫。斜面以小階梯近似。</span></p>
+  </section>
+
+  <section id="agents">
+    <div class="head"><h2><span class="en">Made for AI agents, too</span><span class="zh">AI agent 也能直接使用</span></h2>
+    <p class="sub"><span class="en">Every command answers in JSON, checks its input before it calculates and says what is uncertain. An agent reads one page, <code>moldsolve guide</code>, which also lists what it must ask you instead of inventing. The same commands are an MCP server.</span><span class="zh">每個指令都能以 JSON 回答，計算前先檢查輸入，並說明哪些地方不確定。Agent 只要讀一頁 <code>moldsolve guide</code>，裡面也列出哪些事必須問你、不能自己編。同一組指令也是 MCP 伺服器。</span></p></div>
+    <div class="term box"><p class="ask"><span class="en">“How long must the rotor stay in the mould, and what limits it?”</span><span class="zh">「這個葉輪要在模具裡待多久？是哪裡決定的？」</span></p>
+<pre><span class="p">$</span> <b>moldsolve check examples/fan/case.yaml --json</b>
+{"ok": true, "ready": true, "cells": 301300, "mould_cells": 8406828, "about_s": {"cpu_8_cores": 440, "rtx_4090": 160},
+ "slowest_places": [{"at_mm": [-58.5, -6.73, 13.5], "cools_like_a_wall_of_mm": 3.32, "solid_after_about_s": 25.9}, …], "remarks": […]}
+<span class="p">$</span> <b>moldsolve run examples/fan/case.yaml --json</b>
+{"ok": true, "status": "ok", "gate_frozen_s": 18.5, "all_solid_s": 22.7,
+ "last_to_solidify": [{"at_mm": [2.49, -19.4, 10.8], "solid_after_s": 22.7}, {"at_mm": [10.5, -5.98, 21.3], "solid_after_s": 22.4}, …], …}
+<span class="c en"># Outputs shortened. What an agent can answer from this:</span><span class="c zh"># 輸出經過刪節。Agent 可以據此回答：</span>
+
+<span class="en">About 23 s from the start of injection. The last place to set is the foot of a blade, where it
+joins the hub; the three gates follow at 22.4 s. Thinner fillets there would save time.
+The walls alone would be solid after about 10 s.</span><span class="zh">從開始射出起算約 23 秒。最後固化的是葉片根部與輪轂相接處，三個澆口旁則在 22.4 秒固化。
+把那裡的圓角改薄可以縮短時間；如果只看壁面，大約 10 秒就固化了。</span></pre></div>
+  </section>
+
+  <section id="install">
+    <div class="head"><h2><span class="en">Run it yourself</span><span class="zh">自己跑一次</span></h2>
+    <p class="sub"><span class="en">Python 3.12 or later, tested on Linux. An NVIDIA GPU is used if there is one; nothing else has to be installed for it.</span><span class="zh">需要 Python 3.12 以上，在 Linux 上測試過。有 NVIDIA GPU 就會自動使用，不必另外安裝東西。</span></p></div>
+    <div class="copy box"><button type="button"><span class="en">Copy</span><span class="zh">複製</span></button><pre>git clone https://github.com/gclinian/moldsolve &amp;&amp; cd moldsolve
+python -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install -e .
+
+python examples/fan/make_stl.py                        <span class="c"># the rotor on this page</span>
+moldsolve run examples/fan/case.yaml --cell 0.75       <span class="c"># coarse, for a first look</span></pre></div>
+    <p class="small" style="margin-top:16px"><a href="https://github.com/gclinian/moldsolve/blob/main/docs/case_file.md"><span class="en">Case file</span><span class="zh">案例檔</span></a> · <a href="https://github.com/gclinian/moldsolve/blob/main/docs/method.md"><span class="en">Method and limits</span><span class="zh">方法與限制</span></a> · <a href="https://github.com/gclinian/moldsolve/blob/main/CHANGELOG.md"><span class="en">Changes</span><span class="zh">更新紀錄</span></a> · <a href="https://github.com/gclinian/moldsolve/issues"><span class="en">Report a problem</span><span class="zh">回報問題</span></a></p>
+  </section>
+</main>
+<footer><p><span class="en">MoldSolve is free software under the GPL-3.0 or later. The rotor, its mould and its process are made up for this page; the material is ABS Novodur P2X with published data.</span><span class="zh">MoldSolve 是自由軟體，採用 GPL-3.0 或更新版本。本頁的葉輪、模具與製程皆為虛構；材料是 ABS Novodur P2X，使用已發表的數據。</span></p><a href="https://github.com/gclinian/moldsolve">github.com/gclinian/moldsolve</a></footer>
+<div id="tip"></div>
+</body>
+</html>

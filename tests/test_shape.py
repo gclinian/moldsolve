@@ -78,6 +78,24 @@ def test_overlapping_shells_and_bad_surfaces():
         voxelise(np.concatenate([box((0, 0, 0), (1, 1, 0.01)), box((0, 0, 1), (1, 1, 1.01))]), 1.0)
 
 
+def test_triangle_without_area_on_a_vertical_edge():
+    """Mesh programs leave them where three points of a vertical edge lie on one line; from above it is a point."""
+    a, b = np.zeros(3), np.array([10.0, 8.0, 6.0]) * 1e-3
+    t = box(a, b)
+    low, high, middle = np.array([b[0], b[1], 0]), b, np.array([b[0], b[1], b[2] / 2])
+    ends = [(t == p).all(-1).any(1) for p in (low, high)]
+    split = np.flatnonzero(ends[0] & ends[1])[:1]              # one of the two faces at the edge gets the point in the middle
+    corners = t[split[0]]
+    halves = [np.where((corners == p).all(-1)[:, None], middle, corners) for p in (low, high)]
+    filler = np.array([low, middle, high]) if np.allclose(np.roll(corners, -int((corners == low).all(-1).argmax()), 0)[1], high) else np.array([high, middle, low])
+    t = np.concatenate([np.delete(t, split, 0), halves, [filler]])
+    x = [np.arange(-0.5, n + 1.5) * 1e-3 for n in (10, 8, 6)]
+    for shift in (0.0, 0.5e-3):                                 # also with a line exactly through the edge
+        inside = winding(t, x[0] + shift, x[1] + shift, x[2])
+        assert set(np.unique(inside)) == {0, 1} and abs(inside.sum() * 1e-9 / volume(t) - 1) < 0.35
+    assert winding(t, *x).sum() == 480
+
+
 def test_symmetry_and_wall_thickness():
     plate = box((-3, -2, 0), (3, 2, 0.5))
     v = voxelise(plate, (0.5, 0.5, 0.125), {0: 0.0, 1: 0.0})

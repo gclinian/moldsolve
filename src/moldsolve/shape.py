@@ -86,6 +86,7 @@ def _crossings(t, x, y, z, chunk=2_000_000):
     # one cell more on every side: the exact test comes later
     i0, i1, j0, j1 = np.maximum(i0 - 1, 0), np.minimum(i1 + 1, len(x) - 1), np.maximum(j0 - 1, 0), np.minimum(j1 + 1, len(y) - 1)
     ni, nj = np.maximum(i1 - i0 + 1, 0), np.maximum(j1 - j0 + 1, 0)
+    ni[(lo[:, :2] == hi[:, :2]).all(1)] = 0                     # seen from above it is a point, so no line crosses it; `_side` cannot tell
     count = np.zeros((len(x), len(y), len(z) + 1), np.int32)
     ends, start = np.cumsum(ni * nj), 0
     while start < len(t):

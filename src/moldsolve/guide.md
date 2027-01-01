@@ -28,7 +28,7 @@ moldsolve optimise part.yaml --between pack_pressure_MPa=[20,80] --between melt_
 5. Trust a number only if it hardly changes from the coarse to the fine grid: `compare` shows it.
 6. **query** instead of reading the big files. If you can look at images, `picture` shows at a glance where something is. The `.html` page is for people: give them its path.
 
-A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`. `study` does that by itself, does not repeat runs that are there already, and with `--best warpage_max_um --require 'injection_pressure_max_MPa<=80'` names the best one. `optimise` chooses the values itself within the ranges that you give: take ranges from the data sheet of the plastic and the limits of the machine, look at `around_the_best` (how far each entry may move) and at `notes`. Do both with few cells, then run the best settings with more.
+A run of some minutes is normal with many cells. Start it in the background and look at its standard error for progress. Runs at the same time must share the cores of a CPU: `--threads`. `study` does that by itself (its `--threads` are for each run, `--jobs` is the number of runs at the same time), says in `effect` how each result goes from the lowest to the highest value of an entry and in `remarks` what is special about a run, does not repeat runs that are there already, and with `--best warpage_max_um --require 'injection_pressure_max_MPa<=80'` names the best one. `optimise` chooses the values itself within the ranges that you give: take ranges from the data sheet of the plastic and the limits of the machine, look at `around_the_best` (how far each entry may move) and at `notes`. Do both with few cells, then run the best settings with more.
 
 ### If nobody knows the packing time or the cooling time
 
@@ -36,6 +36,8 @@ Calculate them. Run once with few cells, a packing time that is certainly too lo
 
 - `gate_frozen_s` is how long the packing must last. It depends on the packing itself, because melt that flows keeps the gate open: do not read it from a run whose packing ended earlier.
 - `last_to_solidify` says how long the part must cool, and which place decides it. A thick boss can need four times as long as the walls; then the part, not the process, should change.
+
+**Two clocks:** `pack_MPa` and `pack_time_s` count from the switch-over, which is at the end of filling. `gate_frozen_s`, `all_solid_s`, `last_to_solidify` and `eject_s` count from the start of injection. So packing time = `gate_frozen_s` − `fill_time_s`.
 
 Set both and run again. A part that is ejected while a place is still melt can *look* better (a smaller `missing_depth_max_um` or cycle time): see `remarks` and `solid_at_ejection` first.
 
@@ -81,7 +83,7 @@ eject_s: 25                                 # from the start of injection
 | Does it fill? | `status`, `filled`. A short shot stops there: no packing, no warpage |
 | Pressure and clamp force of the machine | `injection_pressure_max_MPa` (at the gate, without nozzle and runner), `clamp_force_max_kN` |
 | Is packing effective? | `gate_frozen_s` must be earlier than the end of the packing pressure; otherwise melt flows back, and `remarks` says how much. Field `pressure_at_solidification_MPa` |
-| Cooling time | `last_to_solidify`; `solid_at_ejection` should be 1. Field `solid_after_s` |
+| Cooling time | `all_solid_s`, and where in `last_to_solidify`; `solid_at_ejection` should be 1. Field `solid_after_s` |
 | Sink marks and voids | `deepest_sinks`, field `missing_depth_um` |
 | Weld lines, trapped air | `weld_lines`, `air_traps` |
 | Fibres | `fibres`, fields `fibre_alignment` and `fibres_along_x`, `_y`, `_z`: the part shrinks less along them |

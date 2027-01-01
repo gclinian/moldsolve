@@ -2,6 +2,12 @@
 
 ## Not released yet
 
+- **Web page** with the simulated filling, cooling, mould and warpage of a fan rotor in 3-D: https://gclinian.github.io/moldsolve/ (`site/`). The rotor is the new example `examples/fan`, its surface made with NumPy alone.
+- **Studies** say in `remarks` what is special about each run, and how each result goes from the lowest to the highest value of an entry (before: only its smallest and largest value, which hid the direction). Each study has its own file, `<name>_study_<entries>.json`. With `--threads`, fewer runs go on at the same time, so that they do not use more threads than there are cores.
+- New result `all_solid_s`: when the last place is solid, the earliest time to eject.
+- `check` counts the cells of the mould and their computing time, which can be most of the total.
+- **Corrected**: an STL file with triangles that are a single point when seen from above (three points of a vertical edge on one line) was refused as not closed.
+- **Corrected**: the cells across a round gate were counted at its edge instead of its middle.
 - **Commands for scripts and AI agents**: `moldsolve inspect` (size, walls, possible gates, symmetry, cell sizes of an STL file), `new` (draft of a case file), `check` (all problems at once, or what will be calculated and how long it takes), `query` (values at places, along lines, extremes, regions, curves over time), `picture`, `compare`, `materials`, `schema`, `guide`; `run` with `--set` for variants, `study`. All with `--json` and fixed exit codes. The same as tools over the Model Context Protocol: `moldsolve mcp`, extra `[mcp]`. `python -m moldsolve case.yaml` still works.
 - **Studies**: `moldsolve study` runs a case with several values of some entries, several at a time on a CPU, one entry at a time or every combination; it says which entry changes what, and which run is best under given limits. Runs that are there already are not repeated. A summary has a `fingerprint` of its input for this.
 - **STEP files** (also IGES and BREP) can take the place of STL files, with the extra `[step]` (Gmsh). Their unit is read from the file.

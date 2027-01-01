@@ -250,8 +250,10 @@ def test_study(part, result, capfd, tmp_path):
         assert r["result"] == str(f) and r["warpage_max_um"] == pytest.approx(json.loads(f.read_text())["warpage_max_um"], rel=1e-3)
     assert low["mean_linear_shrinkage_percent"] > base["mean_linear_shrinkage_percent"]
     assert said["best"] == min(said["rows"], key=lambda r: r["mean_linear_shrinkage_percent"])
-    moved = said["effect"]["pack_MPa"]["mean_linear_shrinkage_percent"]
-    assert (moved["from"], moved["to"]) == (base["mean_linear_shrinkage_percent"], low["mean_linear_shrinkage_percent"]) and json.loads((part / "results/plate_study.json").read_text())["rows"] == said["rows"]
+    moved = said["effect"]["pack_MPa"]["results"]["mean_linear_shrinkage_percent"]
+    hotter = said["effect"]["melt_C"]
+    assert (hotter["first"], hotter["last"]) == (220, 235) and hotter["results"]["hottest_C"]["from"] == base["hottest_C"] < hotter["results"]["hottest_C"]["to"]
+    assert (moved["from"], moved["to"]) == (base["mean_linear_shrinkage_percent"], low["mean_linear_shrinkage_percent"]) and json.loads((part / "results/plate_study_melt_C_pack_MPa.json").read_text())["rows"] == said["rows"]
     stamps = [os.stat(r["result"]).st_mtime_ns for r in said["rows"]]
     assert ask(capfd, *args)[1]["rows"] == said["rows"] and stamps == [os.stat(r["result"]).st_mtime_ns for r in said["rows"]]
     # all that is wrong comes before the first run
@@ -260,6 +262,36 @@ def test_study(part, result, capfd, tmp_path):
     for more, hint in (("--best warpage", "no result"), ("--require warpage_max_um=3", "<=80")):
         code, said = ask(capfd, "study", part / "plate.yaml", "--vary", "melt_C=[221]", *more.split())
         assert code == 2 and hint in said["problems"][0]["problem"]
+
+
+def test_effects_go_from_the_lowest_to_the_highest_value():
+    """Also when the case has a value in the middle, when a result falls, and when it turns around in between."""
+    from moldsolve.study import _effects, _entry, shared_remarks
+    row = lambda change, frozen, warp: {"change": change, "status": "ok", "gate_frozen_s": frozen, "warpage_max_um": warp, "remarks": ["a"] + ["b"] * (frozen > 12)}
+    rows = [row({}, 11.3, 50.0), row({"h_wall": 1500}, 12.9, 60.0), row({"h_wall": 5000}, 10.6, 70.0)]
+    e = _effects(rows, {"h_wall": 3000})["h_wall"]
+    assert (e["first"], e["last"]) == (1500, 5000) and (e["results"]["gate_frozen_s"]["from"], e["results"]["gate_frozen_s"]["to"]) == (12.9, 10.6) and "lowest" not in e["results"]["gate_frozen_s"]
+    assert e["results"]["warpage_max_um"] == {"from": 60.0, "to": 70.0, "lowest": 50.0, "highest": 70.0, "percent": 29.0}
+    common, shown = shared_remarks(rows)
+    assert common == ["a"] and [r["remarks"] for r in shown] == [[], ["b"], []] and rows[1]["remarks"] == ["a", "b"]
+    assert _entry({"gates": [{}, {"opens_s": 0.4}], "wall_C": 45}, "gates[1].opens_s") == 0.4 and _entry({"wall_C": 45}, "cooling.open_s") is None
+
+
+def test_every_study_keeps_its_own_file(tmp_path):
+    from moldsolve.study import _free
+    first, second = {"vary": {"h_wall": [1, 2]}, "change": {}}, {"vary": {"h_wall": [1, 3]}, "change": {}}
+    f = _free(tmp_path, "part_study_h_wall", first)
+    f.write_text(json.dumps(first | {"rows": []}))
+    assert _free(tmp_path, "part_study_h_wall", first) == f and _free(tmp_path, "part_study_h_wall", second) == tmp_path / "part_study_h_wall_2.json"
+
+
+def test_threads_of_a_study_do_not_exceed_the_cores(part, monkeypatch):
+    from moldsolve import study
+    monkeypatch.setattr(study.os, "sched_getaffinity", lambda _: set(range(16)), raising=False)
+    said = []
+    R = lambda **k: study.Runs(part / "plate.yaml", device="cpu", log=said.append, **k)
+    assert (R(threads=6).jobs, R().jobs, R(total=2).threads, R(total=3, threads=6).jobs) == (2, 4, 8, 2) and not said
+    assert R(jobs=3, threads=6).jobs == 3 and "slow each other down" in said[0]
 
 
 def test_combinations_of_a_study():

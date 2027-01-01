@@ -107,9 +107,19 @@ def metal(kind, docs, T, T_room) -> Metal:
     return Metal(kind > 0, each["E"], each["nu"], np.where(kind > 0, each["alpha"] * (T_room - np.nan_to_num(T)), 0.0))
 
 
-def _solve(A, b, x, tol=1e-7):
-    d = A.diagonal()
-    x, info = sparse.linalg.cg(A, b, x, rtol=tol, maxiter=2000, M=sparse.diags(1 / d))
-    if info:
-        raise RuntimeError("the temperature of the inserts did not converge")
-    return x
+def _solve(A, b, x, tol=1e-7, most=2000):
+    """Conjugate gradients, diagonally scaled, until the residual is below tol times b. Without `@` between vectors: BLAS would start a thread on every core for it, which wait for each other on a busy computer."""
+    dot = lambda u, v: float(np.einsum("i,i->", u, v))
+    M, r = 1 / A.diagonal(), b - A @ x
+    z = M * r
+    p, rz, enough = z, dot(r, z), tol**2 * dot(b, b)
+    for _ in range(most):
+        if dot(r, r) <= enough:
+            return x
+        q = A @ p
+        a = rz / dot(p, q)
+        x, r = x + a * p, r - a * q
+        z = M * r
+        rz, before = dot(r, z), rz
+        p = z + rz / before * p
+    raise RuntimeError("the temperature of the inserts did not converge")

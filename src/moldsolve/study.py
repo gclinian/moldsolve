@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -15,7 +16,7 @@ from .case import fingerprint, load_case, named
 from .query import _round
 from .schema import RESULTS, CaseError
 
-SHOWN = ("status", "fill_time_s", "injection_pressure_max_MPa", "clamp_force_max_kN", "hottest_C", "gate_frozen_s", "solid_at_ejection", "part_mass_g", "missing_depth_max_um", "mean_linear_shrinkage_percent", "warpage_max_um", "warpage_rms_um",
+SHOWN = ("status", "fill_time_s", "injection_pressure_max_MPa", "clamp_force_max_kN", "hottest_C", "gate_frozen_s", "all_solid_s", "solid_at_ejection", "part_mass_g", "missing_depth_max_um", "mean_linear_shrinkage_percent", "warpage_max_um", "warpage_rms_um",
          "residual_stress_mises_max_MPa")
 SIGNS = {"<=": lambda a, b: a <= b, ">=": lambda a, b: a >= b, "<": lambda a, b: a < b, ">": lambda a, b: a > b}
 
@@ -50,7 +51,9 @@ class Runs:
             from .core.device import Device
             device = Device(None, 1).device.alias
         self.device, self.on_cpu, self.total = device, str(device) == "cpu", total
-        self.jobs, self.given = max(1, jobs or (self.cores // 4 if self.on_cpu else 1)), threads
+        self.jobs, self.given = max(1, jobs or (self.cores // (threads or 4) if self.on_cpu else 1)), threads
+        if self.on_cpu and jobs and threads and min(jobs, total or jobs) * threads > self.cores:
+            log(f"note: {min(jobs, total or jobs)} runs with {threads} threads each on {self.cores} cores will slow each other down")
         self.at_most(total)
         self.lock, self.count, self.names = threading.Lock(), itertools.count(1), {}
 
@@ -72,7 +75,7 @@ class Runs:
             mark = fingerprint(c)
             if mark not in seen:                                    # a value that is the one of the case already
                 seen.add(mark)
-                plan.append({"change": x, "all": want, "name": c["name"], "file": c["output"] / f"{c['name']}.json", "mark": mark})
+                plan.append({"change": x, "all": want, "name": c["name"], "file": c["output"] / f"{c['name']}.json", "mark": mark, "given": c["given"]})
         if found:
             raise CaseError(found)
         names = [p["name"] for p in plan]
@@ -121,7 +124,14 @@ class Runs:
         s, row = p.get("summary"), {"change": p["change"], "result": str(p["file"])}
         if s is None:
             return row | ({"error": p["error"]} if "error" in p else {"state": "not done"})
-        return row | _round({k: s[k] for k in dict.fromkeys([*SHOWN, *more]) if k in s})
+        return row | _round({k: s[k] for k in dict.fromkeys([*SHOWN, *more]) if k in s}) | {"remarks": s.get("remarks", [])}
+
+
+def shared_remarks(rows):
+    """The remarks that every run has, and the rows with only what is special about each."""
+    said = [r["remarks"] for r in rows if "remarks" in r]
+    common = [x for x in said[0] if all(x in y for y in said)] if said else []
+    return common, [r | {"remarks": [x for x in r["remarks"] if x not in common]} if "remarks" in r else r for r in rows]
 
 
 def study(path, vary: dict[str, list], *, full=False, change=None, best=None, require=(), jobs=None, device=None, threads=None, output=None, log=print) -> dict:
@@ -137,13 +147,14 @@ def study(path, vary: dict[str, list], *, full=False, change=None, best=None, re
     plan = R.plan(variants(vary, full))
     R.at_most(len(plan))
     began = time.time()
-    target = R.place / f"{R.name}_study.json"
+    target = _free(R.place, f"{R.name}_study_{'_'.join(re.sub(r'[^A-Za-z0-9_]+', '-', k).strip('-') for k in vary)}"[:100], {"vary": vary, "change": change or {}})
 
     def answer():
         rows = [R.row(p, [*([goal] if goal else []), *(x[0] for x in limits)]) for p in plan]
-        out = {"case": str(path), "runs": len(rows), "units": {k: RESULTS[k][0] for k in SHOWN if RESULTS[k][0]}, "rows": rows}
+        common, rows = shared_remarks(rows)
+        out = {"case": str(path), "vary": vary, "change": change or {}, "remarks_on_all": common, "runs": len(rows), "units": {k: RESULTS[k][0] for k in SHOWN if RESULTS[k][0]}, "rows": rows}
         if not full and plan[0].get("summary"):
-            out["effect"] = _effects(rows)
+            out["effect"] = _effects(rows, {k: _entry(plan[0]["given"], k) for k in vary})
         if goal:
             fit = [r for r in rows if isinstance(r.get(goal), (int, float)) and r.get("status") == "ok" and all(isinstance(r.get(n), (int, float)) and SIGNS[s](r[n], v) for n, s, v in limits)]
             out["best"] = min(fit, key=lambda r: -r[goal] if best.startswith("-") else r[goal]) if fit else None
@@ -157,18 +168,44 @@ def study(path, vary: dict[str, list], *, full=False, change=None, best=None, re
     return answer()
 
 
-def _effects(rows) -> dict:
-    """Per entry: how far each result moves over its values, the largest relative changes first. Only for runs that change one entry at a time."""
-    base, out = rows[0], {}
+def _entry(given, where):
+    """The value of an entry like gates[1].opens_s in a case, None if it is not there."""
+    for k in where.replace("[", ".").replace("]", "").split("."):
+        try:
+            given = given[int(k) if k.isdigit() else k]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return given
+
+
+def _free(place, name, asked) -> Path:
+    """A file for this study: its own from before, or a name that no other study has."""
+    for i in itertools.count(1):
+        f = place / (name + (f"_{i}" if i > 1 else "") + ".json")
+        try:
+            old = json.loads(f.read_text())
+        except (OSError, ValueError):
+            return f
+        if {k: old.get(k) for k in asked} == json.loads(json.dumps(asked)):
+            return f
+
+
+def _effects(rows, own) -> dict:
+    """Per entry: each result at its first and at its last value, the largest relative changes first. Only for runs that change one entry at a time. own: the values of the case as it is.
+    Numbers are put in rising order; other values stay in theirs, the case as it is first."""
+    out = {k: [(v, rows[0])] for k, v in own.items()}
     for r in rows[1:]:
-        (k, _), = r["change"].items()
-        out.setdefault(k, []).append(r)
+        (k, v), = r["change"].items()
+        out[k].append((v, r))
     effect = {}
     for k, mine in out.items():
+        if all(isinstance(v, (int, float)) for v, _ in mine):
+            mine.sort(key=lambda x: x[0])
         moved = {}
         for n in SHOWN[1:]:
-            v = [r[n] for r in [base, *mine] if isinstance(r.get(n), (int, float))]
+            v = [r[n] for _, r in mine if isinstance(r.get(n), (int, float))]
             if len(v) > 1 and max(v) > min(v):
-                moved[n] = {"from": min(v), "to": max(v), "percent": _round(100 * (max(v) - min(v)) / max(abs(x) for x in v), 2)}
-        effect[k] = dict(sorted(moved.items(), key=lambda x: -x[1]["percent"]))
+                turns = {"lowest": min(v), "highest": max(v)} if min(v) < min(v[0], v[-1]) or max(v) > max(v[0], v[-1]) else {}        # in between it goes further
+                moved[n] = {"from": v[0], "to": v[-1], **turns, "percent": _round(100 * (max(v) - min(v)) / max(abs(x) for x in v), 2)}
+        effect[k] = {"first": mine[0][0], "last": mine[-1][0], "results": dict(sorted(moved.items(), key=lambda x: -x[1]["percent"]))}
     return effect

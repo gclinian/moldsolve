@@ -43,6 +43,7 @@ p { margin: 0; }
 .row { display: flex; gap: 8px; align-items: center; }
 .row > select { flex: 1; }
 .check { display: flex !important; gap: 7px; align-items: center; color: var(--ink) !important; font-size: 13px !important; margin: 0 0 4px !important; }
+.check[hidden] { display: none !important; }
 .check input { accent-color: var(--s1); margin: 0; }
 .help { color: var(--ink-2); font-size: 12px; margin-top: 6px; min-height: 51px; }
 .stage { position: relative; height: 560px; touch-action: none; }
@@ -369,7 +370,7 @@ const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
   $("play").onclick = () => { if (S.playing) return stop(); if (+$("time").value >= 1000) $("time").value = 0; S.playing = true; $("play").textContent = "Pause"; last = performance.now(); requestAnimationFrame(tick); };
   $("axis").onchange = e => { S.axis = +e.target.value; const c = $("cut"); c.disabled = S.axis < 0; if (S.axis >= 0) { c.min = 1; c.max = G.n[S.axis] - 1; c.value = S.cut = Math.max(1, Math.round(G.n[S.axis] / 2)); } S.mesh = true; };
   $("cut").oninput = e => { S.cut = +e.target.value; S.mesh = true; }; $("flip").onclick = () => { S.flip = !S.flip; S.mesh = true; };
-  $("mirror").onchange = e => { S.mirror = e.target.checked; S.mesh = true; }; $("traps").onchange = () => { S.dirty = true; }; $("mirrorbox").style.display = S.mirror ? "" : "none"; $("trapbox").style.display = D.traps.length ? "" : "none";
+  $("mirror").onchange = e => { S.mirror = e.target.checked; S.mesh = true; }; $("traps").onchange = () => { S.dirty = true; }; $("mirrorbox").hidden = !S.mirror; $("trapbox").hidden = !D.traps.length;
   const look = (y, p) => { S.yaw = y; S.pitch = p; S.zoom = 1; S.pan = [-45, 0]; S.dirty = true; }; $("iso").onclick = () => look(.5, .95); $("vx").onclick = () => look(-Math.PI / 2, Math.PI / 2); $("vy").onclick = () => look(0, Math.PI / 2); $("vz").onclick = () => look(0, 0);
   const cv = $("gl"), held = new Map();
   const turn = (dx, dy) => { S.yaw += dx * .008; S.pitch = Math.min(Math.PI, Math.max(0, S.pitch + dy * -.008)); S.dirty = true; };

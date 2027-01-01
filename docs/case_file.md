@@ -75,7 +75,7 @@ moldsolve study part.yaml --vary melt_C=[220,240] --vary "pack_MPa=[[[0,40],[8,4
 moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --full --best warpage_max_um --require "injection_pressure_max_MPa<=80"
 ```
 
-It writes `<name>_study.json` with a table of all runs, by how much each entry moves each result, and the best run. On a CPU several runs go on at the same time. A run that is there already with the same input is not repeated.
+It writes `<name>_study_<entries>.json` with a table of all runs and what is special about each in `remarks`, how each result goes from the lowest to the highest value of an entry, and the best run. On a CPU several runs go on at the same time. A run that is there already with the same input is not repeated.
 
 Without a viewer, `moldsolve query` answers questions about a result, and `moldsolve schema --results` says what each number means:
 

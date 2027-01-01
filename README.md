@@ -2,9 +2,15 @@
 
 Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling → packing and cooling, with crystallisation → warpage and residual stress**, with the temperature of the mould and its cooling channels. From an STL or STEP file to a results page in the browser. Runs on a laptop or on an NVIDIA GPU.
 
+### [**See it run in your browser → gclinian.github.io/moldsolve**](https://gclinian.github.io/moldsolve/)
+
+[![A fan rotor is filled, packed and cooled; then the temperature of its mould and the warped part](site/media/fan.webp)](https://gclinian.github.io/moldsolve/)
+
+*A run of MoldSolve, drawn by the viewer of the web page: a made-up fan rotor of ABS, 120 mm across, with three pin gates, a brass bush and cooling channels that follow the part; <!--cells-->300,946<!----> cells. [`examples/fan`](examples/fan/case.yaml) calculates it again.*
+
 [中文說明](README.zh-TW.md) · [Method](docs/method.md) · [Case file](docs/case_file.md) · [Comparison with experiments](docs/validation.md) · [Speed](docs/performance.md) · [Changes](CHANGELOG.md)
 
-![Tray example: time of filling, temperature of the mould, warpage](docs/figures/tray.png)
+![Weld lines, sink marks, mould temperature and warpage of the rotor](site/media/fields.webp)
 
 ## What it does
 
@@ -57,7 +63,7 @@ python examples/tray/make_stl.py                 # writes tray.stl
 moldsolve run examples/tray/case.yaml            # some seconds; the first time about 20, to compile
 ```
 
-Open `examples/tray/results/tray.html`. The grid of the example is coarse, to show the workflow; `--cell 0.25` gives 8 cells across the walls. `cooled.yaml` is the same part with cooling channels instead of a fixed wall temperature, `hdpe.yaml` the same in polyethylene.
+Open `examples/tray/results/tray.html`. The grid of the example is coarse, to show the workflow; `--cell 0.25` gives 8 cells across the walls. `cooled.yaml` is the same part with cooling channels instead of a fixed wall temperature, `hdpe.yaml` the same in polyethylene. `examples/fan` is the rotor above; `--cell 0.75` makes it quick, its default needs a GPU or ten minutes.
 
 For your own part, an STL or STEP file of the part with its gate:
 
@@ -71,6 +77,7 @@ moldsolve picture results/part.json warpage_um
 moldsolve run part.yaml --set melt_C=230
 moldsolve compare results/part.json results/part_melt230.json
 moldsolve study part.yaml --vary melt_C=[220,240] --vary wall_C=[35,55] --best warpage_max_um
+moldsolve optimise part.yaml --between melt_C=[215,240] --between pack_pressure_MPa=[20,80] --goal warpage_max_um
 ```
 
 `moldsolve guide` explains the steps in one page, [Case file](docs/case_file.md) every entry.

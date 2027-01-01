@@ -10,7 +10,7 @@ from scipy import linalg, optimize, stats
 
 from .query import _round
 from .schema import RESULTS
-from .study import SHOWN, SIGNS, Runs, limit
+from .study import SHOWN, SIGNS, Runs, limit, shared_remarks
 
 
 class Surface:
@@ -115,9 +115,10 @@ def optimise(path, between: dict[str, list], goal: str, *, require=(), runs=None
         return np.isfinite(number(r, name)) and all(SIGNS[s](number(r, n), v) for n, s, v in limits)
 
     def answer():
-        fit = [r for r in rows if allowed(r)]
+        common, shown = shared_remarks(rows)
+        fit = [r for r in shown if allowed(r)]
         best = min(fit, key=lambda r: sign * r[name]) if fit else None
-        out = {"case": str(path), "goal": ("highest " if sign < 0 else "lowest ") + name, "between": between, "require": list(require), "runs": len(rows), "best": best}
+        out = {"case": str(path), "goal": ("highest " if sign < 0 else "lowest ") + name, "between": between, "require": list(require), "runs": len(rows), "best": best, "remarks_on_all": common}
         notes = []
         if best is None:
             notes.append("no run fills the part and meets all requirements")
@@ -138,7 +139,7 @@ def optimise(path, between: dict[str, list], goal: str, *, require=(), runs=None
                     m = s(q)[0]
                     near = line[m <= m.min() + 0.1 * spread]
                     out["around_the_best"][k] = {"nearly_as_good_from": float(f"{lo[i] + near.min() * (hi[i] - lo[i]):.4g}"), "to": float(f"{lo[i] + near.max() * (hi[i] - lo[i]):.4g}"), f"moves_{name}_by": _round(float(np.ptp(m)), 3)}
-        return out | {"rows": rows, "units": {k: RESULTS[k][0] for k in SHOWN if RESULTS[k][0]}, **({"notes": notes} if notes else {}), "written": str(target)}
+        return out | {"rows": shown, "units": {k: RESULTS[k][0] for k in SHOWN if RESULTS[k][0]}, **({"notes": notes} if notes else {}), "written": str(target)}
 
     while len(rows) < runs:
         n = min(R.jobs, runs - len(rows))

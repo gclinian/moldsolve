@@ -214,6 +214,13 @@ def _region(v: shape.Voxels, r: dict, unit=1e-3):
     return m
 
 
+def cells_across_gate(across, gate) -> int:
+    """Cells through the middle of the thinnest gate. At the edge of a round one the chords are shorter."""
+    from scipy import ndimage
+    label, n = ndimage.label(gate)
+    return int(min(ndimage.maximum(across, label, range(1, n + 1))))
+
+
 def _inside(v: shape.Voxels, r: dict, unit):
     """Cells of the grid in a region of the case file."""
     if r.get("box") is not None:
@@ -321,11 +328,11 @@ def mesh(c: dict):
     for r in c["cut_off"]:
         part &= ~_region(v, r, unit)
     across = shape.cells_across(v.part, v.g)
-    thin, at_gate = int(np.percentile(across[v.part], 5)), int(across[gate].min())
+    thin, at_gate = int(np.percentile(across[v.part], 5)), cells_across_gate(across, gate)
     if thin < 4:
         remarks.append(f"only {thin} cells across the thinnest 5 % of the part: pressures there can be 10 to 20 % off; 4 cells bring that to about 5 %")
     if at_gate < 4:
-        remarks.append(f"only {at_gate} cells across the gate: the time at which it freezes is uncertain, and with it packing and shrinkage")
+        remarks.append(f"only {at_gate} cells across the gate: its pressure drop can come out far too high (nearly twice, in one example with a pin gate), and the time at which it freezes is uncertain, and with it packing and shrinkage")
     if abs(v.fit - 1) > 0.02:
         remarks.append(f"the voxels have {v.fit - 1:+.1%} more volume than the STL surface")
     if c["inserts"]:
@@ -335,7 +342,7 @@ def mesh(c: dict):
 
 def tool(c: dict, v: shape.Voxels, eos):
     """The mould of a case with its channels, the mean temperature of the coolant, and remarks."""
-    q, C0, remarks = c["cooling"], 273.15, []
+    q, C0, remarks, small = c["cooling"], 273.15, [], set()
     steel, water = load_yaml(q["steel"]), load_yaml(q["coolant"]) if q["coolant"] else None
     channels = []
     for x in q["channels"]:
@@ -351,7 +358,9 @@ def tool(c: dict, v: shape.Voxels, eos):
         for at in np.atleast_2d(np.array(x["at_mm"], float)) * 1e-3 if x["along"] else ():
             channels.append(Channel("xyz".index(x["along"]), tuple(float(a) for a in at), d, float(h), T))
         if d and q["largest_cell_mm"] > x["diameter_mm"] / 4:
-            remarks.append(f"the mould cells may be as large as {q['largest_cell_mm']:g} mm, more than a quarter of the channel diameter of {x['diameter_mm']:g} mm: the wall temperature is less certain")
+            small.add(x["diameter_mm"])
+    if small:
+        remarks.append(f"the mould cells may be as large as {q['largest_cell_mm']:g} mm, more than a quarter of the channel diameter of {' and '.join(f'{x:g}' for x in sorted(small))} mm: the wall temperature is less certain")
     T_cool = float(np.mean([x.T for x in channels]))
     if not max(x.T for x in channels) < eos.b5:
         raise CaseError([{"at": "cooling.channels", "problem": f"the coolant must be below the solidification temperature, {eos.b5 - C0:.0f} C"}])
@@ -569,7 +578,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     if early := _ended_early(h["t"], h["mass"], np.array([hold(late + t) for t in h["t"]]), closed, t_fill):
         remarks.append(early)
     out |= {"clamp_force_max_kN": float(max(history["fill"]["clamp_force_kN"].max(), history["pack"]["clamp_force_kN"].max())), "hottest_C": float(max(hf["T_max"].max(), h["T_max"].max()) - C0),
-            "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft, "last_to_solidify": last,
+            "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft, "all_solid_s": last[0]["solid_after_s"] if last else None, "last_to_solidify": last,
             "part_mass_g": 1e3 * share * float(pr.mass[part].sum()), "shot_mass_g": 1e3 * share * float(pr.mass[cavity].sum())}
     cells |= {"solid_after_s": t_fill + pr.t_freeze, "pressure_at_solidification_MPa": pr.p_freeze / 1e6, "temperature_at_ejection_C": np.where(cavity, pr.T, np.nan) - C0,
               "volumetric_shrinkage_percent": np.where(cavity, 100 * (1 - np.where(cavity, pr.mass, 1) * (float(eos.v(0.0, T_room)) if crystals is None else np.asarray(eos.v_partly(0.0, T_room, pr.crystallised))) / g.vol), np.nan)}
