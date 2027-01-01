@@ -137,3 +137,31 @@ def form_error(w, g):
     A, sq = np.stack([m.ravel() for m in modes], 1), np.repeat(np.sqrt(n), 3)
     c = np.linalg.lstsq(A * sq[:, None], w.displacement.ravel() * sq, rcond=None)[0]
     return c[0] / np.abs(x).max(), w.displacement - (A @ c).reshape(-1, 3), n
+
+
+def each_body(part, g, free, metal=None, expected=1):
+    """Separate cavities of one mould give separate parts, each of which shrinks and moves by itself. free(part, metal) -> Warpage of one of them. Returns the result for all together, in the order
+    of voxel_mesh(part), and as form_error the factor (mean over the volume), what is left of the displacement, and the weights. expected: how many there should be at most."""
+    from scipy import ndimage
+    whole = part if metal is None else part | metal.at
+    label, n = ndimage.label(whole)
+    if n > expected:
+        raise ValueError(f"the part has {n} separate pieces after cut_off; a region of it may leave crumbs at its edge")
+    if n == 1:
+        w = free(part, metal)
+        return w, *form_error(w, g)
+    nodes, cells, _ = voxel_mesh(part, g)
+    number = lambda x: np.ravel_multi_index(np.round(x / np.array(g[:3])).astype(int).T, np.array(part.shape) + 1)
+    of = np.full((np.array(part.shape) + 1).prod(), -1)
+    of[number(nodes)] = np.arange(len(nodes))
+    u, left, weight, stress, scale, most = np.zeros((len(nodes), 3)), np.zeros((len(nodes), 3)), np.ones(len(nodes)), np.zeros((len(cells), 3, 3)), 0.0, (0, 0.0)
+    for i in range(1, n + 1):
+        one = part & (label == i)
+        if not one.any():
+            continue
+        w = free(one, None if metal is None or not (metal.at & (label == i)).any() else metal._replace(at=metal.at & (label == i)))
+        s, rest, k = form_error(w, g)
+        at = of[number(w.nodes)]
+        u[at], left[at], weight[at], stress[one[part]] = w.displacement, rest, k, w.stress
+        scale, most = scale + s * one.sum() / part.sum(), (max(most[0], w.iterations), max(most[1], w.residual))
+    return Warpage(nodes, cells, u, stress, *most), scale, left, weight

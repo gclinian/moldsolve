@@ -8,7 +8,7 @@ from . import results, shape
 from .grid import Spacing
 
 MOST = 3e5          # cells for which the slow places are worth a solve; finer grids are made coarser first
-LISTS = ("last_to_solidify", "deepest_sinks", "weld_lines", "air_traps", "walls")          # their names in the summary
+LISTS = ("last_to_solidify", "deepest_sinks", "weld_lines", "air_traps", "walls", "runners", "gates", "channels", "cavities")          # their names in the summary
 mm = lambda x: [round(1e3 * float(a), 3) + 0.0 for a in x]
 
 
@@ -95,6 +95,15 @@ def bent_walls(part, g: Spacing, origin, left, n=8) -> list[dict]:
 def lines(out: dict) -> list[str]:
     """The first of every list in words, for people who read the log."""
     at, said = lambda x: "(" + ", ".join(f"{a:.3g}" for a in x) + ") mm", []
+    num = lambda x, unit, none="–": none if x is None else f"{x:.3g} {unit}"
+    if x := out.get("runners"):
+        said.append(f"runners: {num(x['volume_cm3'], 'cm3')} cold" + (f", {100 * x['share_of_the_shot']:.3g} % of the shot, solid after {num(x['solid_after_s'], 's', 'ejection')}" if "mass_g" in x else ""))
+    for x in out.get("channels", ()):
+        said.append(f"channel {x['channel']}: takes {num(x['pressure_drop_MPa'], 'MPa')}, highest shear rate {num(x['shear_rate_max_1_s'], '1/s')}, melt {num(x['melt_gets_hotter_by_C'], 'C')} hotter, solid after {num(x['solid_after_s'], 's')}")
+    for x in out.get("gates", ()):
+        said.append(f"{x['gate']}: melt after {num(x['reached_s'], 's')}, {100 * (x['share_of_the_plastic'] or 0):.3g} % of the plastic, {num(x['pressure_MPa'], 'MPa')} and {num(x['temperature_C'], 'C')} with 95 % filled, frozen after {num(x['frozen_s'], 's')}")
+    for x in out.get("cavities", ()):
+        said.append(f"cavity {at(x['from_mm'])} to {at(x['to_mm'])}: full after {num(x['full_s'], 's')}" + (f", {num(x['mass_g'], 'g')}" if "mass_g" in x else ""))
     if x := out.get("last_to_solidify"):
         said.append(f"solidifies last: {at(x[0]['at_mm'])}, " + (f"after {x[0]['solid_after_s']:.3g} s" if x[0]["solid_after_s"] is not None else f"still melt at ejection with {x[0]['temperature_at_ejection_C']:g} C"))
     if x := out.get("deepest_sinks"):

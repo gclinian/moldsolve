@@ -31,6 +31,7 @@ from .heat import Conduction
 from .law import viscosity_at
 from .pvt import Eos, heat_capacity, transition, volume_of, warming_by_pressure
 from .rheo import Wall, heating, layers, rates, step2, viscosities
+from .feed import CLOSE, PASSES, PORT
 from .stokes import AB, AD, AF, AV, AV3, AVF, FULL, HELD, PART, V8, Flow, Grid, div_at, face, has, nbr, total
 
 F, D = wp.float32, wp.float64
@@ -500,8 +501,8 @@ def fill_up(o: int, st: AB, e: Eos, s: Solid, x: AV, T: AF, empty: AF, slack: AD
 
 
 @wp.kernel(enable_backward=False)
-def move(o: int, g: Grid, st: AB, x: AV, m: AD, T: AF, shift: AV3, feed: AD, par: AD, T_in: F, mn: AD, Tn: AF, got: AD):
-    """Upwind step for mass and heat."""
+def move(o: int, g: Grid, st: AB, x: AV, m: AD, T: AF, shift: AV3, feed: AD, par: AD, T_in: AF, mn: AD, Tn: AF, got: AD):
+    """Upwind step for mass and heat. feed: see fill_up; from a runner (core/feed.py) it is all that comes in."""
     c = o + wp.tid()
     if not has(st[c], PART):
         mn[c] = D(0.0)
@@ -527,8 +528,10 @@ def move(o: int, g: Grid, st: AB, x: AV, m: AD, T: AF, shift: AV3, feed: AD, par
     gain = D(0.0)
     if has(st[c], HELD):
         gain = feed[c] - dm
-        if gain > D(0.0):
-            e += gain * D(T_in - T[c])
+    elif has(st[c], PORT):
+        gain = feed[c]
+    if gain > D(0.0):
+        e += gain * D(T_in[c] - T[c])
     v = m[c] + dm + gain
     mn[c] = v
     Tn[c] = T[c] + F(e / wp.max(v, D(1e-30)))
@@ -799,7 +802,7 @@ class Packing:
             reduce(parts[0], drain, [g, st, fl.x], total_first_max)
 
         def carry():
-            run(move, n, [g, st, fl.x, self.m, self.T, self.shift, self.feed, self.par, fill.T_melt], [self.m2, self.T2, self.got])
+            run(move, n, [g, st, fl.x, self.m, self.T, self.shift, self.feed, self.par, fill.inlet_T], [self.m2, self.T2, self.got])
             dev.copy(self.m, self.m2), dev.copy(self.T, self.T2)
 
         def mark():
@@ -814,8 +817,9 @@ class Packing:
         self.zero = z(n, F)
         self.conduction = Conduction(fl, w, self.gain, self.rc, self.T, self.zero, PART, cp, fill.crystals)
 
-    def run(self, hold: Callable, *, t_end, T_wall: Any = None, gate=None, dt0=1e-3, dt_max=0.1, growth=1.15, late=3.0, newton=3, tol=1e-4, drop=0.01, most=0.03, maxiter=200, progress=None, stop_when_solid=None, probes=()):
+    def run(self, hold: Callable, *, t_end, T_wall: Any = None, gate=None, dt0=1e-3, dt_max=0.1, growth=1.15, late=3.0, newton=3, tol=1e-4, drop=0.01, most=0.03, maxiter=200, progress=None, stop_when_solid=None, probes=(), valves=None):
         """hold(t): pressure at the gate in Pa, t seconds after switch-over, or None once it is shut. gate: the cells it acts on (by number), or a function of t for valves. T_wall: as in Filling, but a function of this t.
+        With runners (fill.feed) hold is the pressure at the nozzle, and valves(t) says for every gate whether it is open; gate does not count.
         drop, most: a flow solve lowers its first residual by the factor `drop`, and below `most`. late: once everything is solid, steps may be this many times longer than dt_max. Ends at t_end, or without a glass when everything is solid. probes: masks over the box; what a pressure sensor in a wall normal to z would show there is recorded at every step."""
         fill, fl, num, dev, do, glass = self.fill, self.flow, self.num, self.dev, self.do, self.glass
         cav = num.kind == gridmod.CAVITY
@@ -839,7 +843,9 @@ class Packing:
         do["mark"](), do["viscosity"]()
         x[:, :3] = 0.0
         fl.x.assign(x)
-        m0 = float(self.parts[1][-1].numpy()[0][0])
+        m0, feed = float(self.parts[1][-1].numpy()[0][0]), fill.feed
+        if feed:
+            feed.start_packing(self, float(fill.time.numpy()[0]), valves or (lambda t: [True] * feed.n))
         keys = ("t", "p_gate", "p_max", "mass", "mass_error", "solid", "krylov", "residual", "substeps", "eos_mismatch", "T_max", "opening_force", "failed")
         rows, probes, seen = {k: [] for k in keys}, [num.pack(np.asarray(a, bool)) for a in probes], []
         stop_when_solid = glass is None if stop_when_solid is None else stop_when_solid
@@ -857,22 +863,31 @@ class Packing:
                 at = np.flatnonzero(fed).astype(np.int32)
                 at, p_at = (dev.array(at, int), dev.zeros(len(at))) if len(at) else (None, None)
             self.par.assign([d, 1.0, t + d, -1.0 if target is None else float(target)])
-            do["hold"]()
+            if feed:
+                feed.begin(t + d, d, target)
+            else:
+                do["hold"]()
             fill.set_wall(t + d)
             do["start"]()
             self.conduction.step(d, 0.8 * fill.rhocp * min(1.0, self.low))
             fill.warm_inserts(d)
             do["old"]()
             krylov, failed = 0, 0
-            for i in range(newton if step else 10):
+            last, miss = newton if step else 10, 0.0
+            for i in range(last + (PASSES if feed else 0)):
                 do["balance"]()
+                if feed:
+                    feed.aim_pack()
                 its, res = fl.solve(tol=tol, maxiter=maxiter, fresh=step == 0 and i == 0, drop=drop, most=most)
                 krylov, failed = krylov + its, failed + (not fl.ok)
                 if not math.isfinite(res):
                     break
+                if feed:
+                    miss = feed.match_pack()
                 do["after"]()
-                if i < (newton if step else 10) - 1:
-                    do["viscosity"]()
+                if i >= last - 1 and miss < CLOSE:
+                    break
+                do["viscosity"]()
             if not math.isfinite(res):
                 status = "diverged"
                 break
@@ -881,14 +896,18 @@ class Packing:
             n_sub = max(1, min(1000, math.ceil(d * float(self.parts[0][-1].numpy()[0][0]) / 0.9)))
             self.par.assign([d, n_sub, t + d, 0.0])
             do["feed_up"]()
+            if feed:
+                feed.add()
             for _ in range(n_sub):
                 do["carry"]()
+            if feed:
+                feed.end(t + d)
             do["mark"](), do["viscosity"]()
             t, step = t + d, step + 1
             mass, solid, got, push, p_max, T_max, miss = self.parts[1][-1].numpy()[0][:7]
             total_in += got
-            p_gate = math.nan
-            if at is not None:
+            p_gate = feed.net.P if feed else math.nan
+            if at is not None and not feed:
                 dev.run(pressures, len(at), [at, fl.x], [p_at])
                 p_gate = float(p_at.numpy().mean()) if target is None else float(target)            # the machine holds it, also where the gate has frozen
             solid = float(solid) / n_cav

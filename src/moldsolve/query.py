@@ -10,7 +10,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from .grid import Spacing
-from .report import FIELDS, NODAL, _curves
+from .report import FIELDS, MANY, NODAL, _curves
 from .schema import RESULTS
 
 HISTORY = {"pressure": ("gate_pressure_MPa", "pressure at the gate; in packing the one that the machine holds there"), "clamp": ("clamp_force_kN", "force that opens the mould, whole part"), "filled": ("filled_percent", "share of the cavity that the melt has reached"), "solid": ("solid_percent", "share of the plastic in the cavity"),
@@ -177,8 +177,15 @@ class Result:
 
     def history(self, name=None, points: int = 40) -> dict:
         """A quantity over time from the start of injection; without a name, the list of them."""
-        parts = _curves(self.summary)["parts"]
-        have = {new: (old, text) for old, (new, text) in HISTORY.items() if any(old in p for p in parts)}
+        parts, have = _curves(self.summary)["parts"], dict(HISTORY)
+        if "runners" in self.summary:
+            have["pressure"] = ("nozzle_pressure_MPa", "pressure at the nozzle; in packing the one that the machine holds there")
+            have["flow"] = ("flow_cm3_s", "out of the nozzle, for all cavities")
+            several = len(self.summary["gates"]) > 1
+            for i, x in enumerate(self.summary["gates"] if len(self.summary["gates"]) <= MANY else [{"gate": "the gate where it is highest"}, {"gate": "the gate where it is lowest"}]):
+                here = f"gate_{i}" if several else "gate"
+                have |= {f"gates_MPa{i}": (f"{here}_pressure_MPa", f"pressure at {x['gate']}"), f"gates_cm3_s{i}": (f"{here}_flow_cm3_s", f"through {x['gate']} into one cavity, those behind planes of symmetry included"), f"gates_C{i}": (f"{here}_melt_C", f"melt that comes in at {x['gate']}")}
+        have = {new: (old, text) for old, (new, text) in have.items() if any(old in p for p in parts)}
         if name is None:
             return {"histories": {k: text for k, (_, text) in have.items()}}
         if name not in have:

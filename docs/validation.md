@@ -130,3 +130,21 @@ Error, rms over the 13 heights, against the mean of the two disks. In brackets: 
 - With random fibres at the gate instead of the measured ones the error is 0.10 to 0.13 along the flow and 0.05 to 0.15 across the thickness: the disk does not forget its gate. Without the slowing (κ = 1) it is 0.11 to 0.15 along the flow.
 - The component between flow and thickness is 0.09 in the calculation and mostly below 0.05 in the measurement, with a sign that changes; it was not compared further.
 - Cells of 1.5 mm in the plane instead of 0.75 mm change these errors by about 0.01.
+
+## A runner as a network and in the grid
+
+Not an experiment: the same runner calculated in two ways. A plate of 40 x 20 x 2 mm, fed from its side by a round runner, 5 mm in diameter and 40 mm long, whose last 2 mm are only 2 mm wide. Polystyrene 678E, melt 220 °C, mould 45 °C, 8 cm³/s, packing with 40 MPa. Once the runner is made of cells, once it is a [network](method.md#runners) tied to a grid of the plate alone.
+
+| | 0.5 mm cells: grid / network | 0.25 mm cells: grid / network |
+|---|---|---|
+| Pressure at the nozzle, MPa, melt halfway through the runner (0.05 s) | 1.39 / 1.43 | 1.41 / 1.43 |
+| just before the narrow end (0.09 s) | 2.62 / 2.67 | 2.66 / 2.67 |
+| plate filling (0.15 s) | 5.94 / 5.48 | 5.92 / 5.66 |
+| plate nearly full (0.29 s) | 9.87 / 9.23 | 9.90 / 9.60 |
+| Plate full after, s | 0.297 / 0.298 | 0.297 / 0.299 |
+| Way to the plate frozen after, s | 7.99 / 7.70 | 8.39 / 7.80 |
+| Mass of the plate, g | 1.6518 / 1.6518 | 1.6495 / 1.6495 |
+
+In the runner the two agree within 2 %. Behind its narrow end the network is 0.3 MPa lower: the melt needs that to squeeze into the narrow end and to spread in the plate, and the network leaves such places out. With several sharp changes of the section the difference adds up.
+
+There is **no comparison with a measured runner** yet, and the uneven filling of moulds with 8 or more cavities on a branched runner is not modelled.

@@ -15,6 +15,7 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 ## What it does
 
 - **Filling**: front, pressure, shear heating, air traps, weld lines, clamp force. Several gates, each with its own opening time; switch-over by volume, time or pressure; machine limit.
+- **Runners**: sprue, cold and hot runners and gates as a fast network tied to the 3-D cavity: pressure from the nozzle on, waste, and flow, temperature and freezing at every gate. Several cavities, equal or different.
 - **Packing and cooling**: pressure-dependent volume, gate freeze-off, sink marks and voids, shrinkage.
 - **Semi-crystalline plastics**: crystallisation kinetics (Schneider, Nakamura) with their heat, volume and effect on the viscosity.
 - **Short fibres**: orientation during filling, and with it stiffness, shrinkage and warpage in each direction.
@@ -44,7 +45,7 @@ Not yet. It covers the steps above for parts of plastic, also with short fibres 
 
 Nothing was fitted to these measurements, but they were not blind predictions either; [the comparison](docs/validation.md) lists what was chosen after seeing the data.
 
-**Missing**: two-component parts, runner networks, venting, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
+**Missing**: two-component parts, the uneven filling of moulds with many cavities through shear heating in the runners, venting, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
 
 ## Install
 
@@ -63,7 +64,7 @@ python examples/tray/make_stl.py                 # writes tray.stl
 moldsolve run examples/tray/case.yaml            # some seconds; the first time about 20, to compile
 ```
 
-Open `examples/tray/results/tray.html`. The grid of the example is coarse, to show the workflow; `--cell 0.25` gives 8 cells across the walls. `cooled.yaml` is the same part with cooling channels instead of a fixed wall temperature, `hdpe.yaml` the same in polyethylene. `examples/fan` is the rotor above; `--cell 0.75` makes it quick, its default needs a GPU or ten minutes.
+Open `examples/tray/results/tray.html`. The grid of the example is coarse, to show the workflow; `--cell 0.25` gives 8 cells across the walls. `runners.yaml` is a mould with two of these parts, sprue and runners; `cooled.yaml` is the same part with cooling channels instead of a fixed wall temperature, `hdpe.yaml` the same in polyethylene. `examples/fan` is the rotor above; `--cell 0.75` makes it quick, its default needs a GPU or ten minutes.
 
 For your own part, an STL or STEP file of the part with its gate:
 

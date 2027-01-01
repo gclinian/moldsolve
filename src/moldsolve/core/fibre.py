@@ -2,7 +2,8 @@
 import warp as wp
 
 from ..fibre import Fibres, closure_table
-from .stokes import Grid, has, nbr
+from .feed import PORT
+from .stokes import HELD, Grid, has, nbr
 
 F, D, M3, V3 = wp.float32, wp.float64, wp.mat33f, wp.vec3f
 V6 = wp.types.vector(length=6, dtype=F)
@@ -148,7 +149,7 @@ def carry(o: int, g: Grid, st: AB, x: AV, f: AD, share: AD, par: AD, inlet: A6, 
     """Upwind step with the same flows as the melt (fill.transport). A cell that no melt has reached has the orientation 0."""
     c = o + wp.tid()
     a = A[c]
-    if has(st[c], 4):
+    if has(st[c], HELD | PORT):
         a = inlet[c]
     elif has(st[c], 1):
         s, out, got = V6(), D(0.0), F(0.0)

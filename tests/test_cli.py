@@ -380,7 +380,7 @@ def test_guide_names_only_what_exists(capfd):
     assert used <= set(COMMANDS)
     options = {o for p in _parser()._subparsers._group_actions[0].choices.values() for a in p._actions for o in a.option_strings}
     assert set(re.findall(r"(?<![\w-])--[a-z]+(?:-[a-z]+)*", text)) <= options
-    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "thickest_places", "slowest_places", "around_the_best", "gate_solid_after_at_least_s", "processed", "ps_678e"}
+    known = {*schema.RESULTS, *report.FIELDS, *report.NODAL, *schema.CASE["properties"], *schema.RUNNER["properties"], "warpage_z_um", "cells_across", "about_s", "outer_faces", "thickest_places", "slowest_places", "around_the_best", "gate_solid_after_at_least_s", "processed", "ps_678e"}
     for word in re.findall(r"`([a-z]+(?:_\w+)+)`", text):
         assert word in known, word
 

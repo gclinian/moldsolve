@@ -8,7 +8,7 @@ import numpy as np
 import yaml
 from scipy import ndimage
 
-from . import case, findings, results, shape
+from . import case, crystal, findings, results, runner, shape
 from .cad import SUFFIXES
 from .materials import load_yaml, overview, thermal
 from .mould import merge
@@ -43,6 +43,48 @@ def _solid_after(s, a, k, h, T_melt, T_wall, T_solid) -> float | None:
         return None if T_wall >= T_solid else 0.0
     slow = 1 + 2 * k / (h * s)                                      # the temperature goes on falling as if the walls were this much further apart
     return float(f"{(s * slow) ** 2 / (np.pi**2 * a) * np.log(4 / np.pi * (T_melt - T_wall) / (T_solid - T_wall)):.3g}")
+
+
+def _rod_solid_after(d, a, k, h, T_melt, T_wall, T_solid) -> float | None:
+    """The same for the middle of a round bar of diameter d."""
+    if T_wall >= T_solid or T_melt <= T_solid:
+        return None if T_wall >= T_solid else 0.0
+    return float(f"{(d / 2 + k / h) ** 2 / (5.783 * a) * np.log(1.602 * (T_melt - T_wall) / (T_solid - T_wall)):.3g}")
+
+
+def _about_runners(c, v, doc, eos, flow, solid, rod) -> tuple[dict, list[float | None], list[str]]:
+    """What can be said of the runners before a run: volumes, the pressure that they need at melt temperature, how it is split, and when they are solid. Also returns for every gate when the
+    thinnest place on the way to it is solid, and remarks. solid, rod: time for a wall and for a bar."""
+    from .core import law
+    from .core.device import Device
+    channels, share, q = case.network(c, v), 2 ** sum(v.g.sym), c["runners"]
+    k, cp = thermal(doc, eos.b5)
+    T_wall = case._runner_wall(c, channels)[0]
+    net = runner.Network(channels, runner.plastic(law.from_yaml(Device("cpu", 1), doc), eos, k, cp, crystal.from_yaml(doc)), T_melt=c["melt_C"] + 273.15, T_wall=T_wall, film=1e3, rho=1 / float(eos.v(2e7, c["melt_C"] + 273.15)), per=share * q["cavities"])
+    net.f[:] = 1.0
+    net.open = set(net.end_of)
+    net.solve(Q=1e-6 * (float(np.array(flow, float)[:, 1].max()) if np.ndim(flow) else flow))
+    takes = np.array([net.q[net.end_of[g]] for g in range(len(c["gates"]))])
+    time = lambda x: None if x.heated is not None else {"thick": None, "thin": None} | {n: (rod if s.m else solid)(2 * s.half) for n, s in (("thick", max(x.section, key=lambda s: s.half)), ("thin", min(x.section, key=lambda s: s.half)))}
+    times, rows = [time(x) for x in channels], []
+    for n in range(len(q["channels"])):
+        mine = [i for i, x in enumerate(channels) if x.given == n]
+        pieces = np.flatnonzero(np.isin(net.of, mine))
+        above = net.up[pieces[0]]
+        late = [times[i] and times[i]["thick"] for i in mine]
+        rows.append({"channel": n, "pressure_drop_without_cold_layer_MPa": float(f"{((net.P if above < 0 else net.p[above]) - net.p[pieces].min()) / 1e6:.3g}"), "solid_after_about_s": None if None in late else max(late)})
+    cold, hot = (float(net.V[a].sum()) for a in (~net.hot, net.hot))
+    seals, said = [], []
+    for g in range(len(c["gates"])):
+        way = [times[i]["thin"] for i in dict.fromkeys(net.of[net.way(g)]) if times[i] and times[i]["thin"] is not None]
+        seals.append(min(way) if way else None)
+    out = {"volume_cm3": float(f"{1e6 * cold:.4g}"), **({"hot_volume_cm3": float(f"{1e6 * hot:.4g}")} if hot else {}), "cavities": int(q["cavities"]), "pressure_without_cold_layer_MPa": float(f"{net.P / 1e6:.3g}"), "channels": rows}
+    if len(takes) > 1:
+        out["first_split_between_gates"] = [float(f"{x:.3g}") for x in takes / takes.sum()]
+    slow = max((x for x in rows if x["solid_after_about_s"]), key=lambda x: x["solid_after_about_s"], default=None)
+    if slow and slow["solid_after_about_s"] > c["eject_s"]:
+        said.append(f"runners.channels[{slow['channel']}] needs about {slow['solid_after_about_s']:g} s until its middle is solid, and the mould opens after {c['eject_s']:g} s")
+    return out, seals, said
 
 
 def _exact(t, wall, axis, part, g, origin, each=12):
@@ -91,16 +133,10 @@ def _chord(t, p) -> float | None:
 
 def _shells(t, most=30) -> list[dict]:
     """The closed surfaces of which an STL file is made, largest first: often one for every rib and boss."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-    step = 1e-6 * np.ptp(t, (0, 1)).max()
-    _, i = np.unique(np.round(t.reshape(-1, 3) / step).astype(np.int64), axis=0, return_inverse=True)
-    i = i.reshape(-1, 3)
-    n = int(i.max()) + 1
-    count, label = connected_components(coo_matrix((np.ones(2 * len(i)), (np.concatenate([i[:, 0], i[:, 1]]), np.concatenate([i[:, 1], i[:, 2]]))), (n, n)), directed=False)
+    of, out = shape.shells(t), []
+    count = int(of.max()) + 1
     if count < 2:
         return []
-    of, out = label[i[:, 0]], []
     low, high, vol = np.full((count, 3), np.inf), np.full((count, 3), -np.inf), np.bincount(of, np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6, count)
     np.minimum.at(low, of, t.min(1)), np.maximum.at(high, of, t.max(1))
     for j in np.argsort(-np.abs(vol))[:most]:
@@ -268,7 +304,7 @@ def check(path, change: dict | None = None) -> dict:
     elif not about["relaxation_data"]:
         remarks.append("the material file has no relaxation data: the solid is elastic, and its residual stress will be too high")
     across = shape.cells_across(v.part, g)
-    volume = share * float(v.part.sum() * g.vol)
+    volume, cavities = share * float(v.part.sum() * g.vol), c["runners"]["cavities"] if c["runners"] else 1
     wall, _ = shape.walls(v.part, g)
     wall = wall[np.isfinite(wall)]
     k, cp = thermal(doc, eos.b5)
@@ -279,8 +315,12 @@ def check(path, change: dict | None = None) -> dict:
     h = float(np.median(np.array(c["h_wall"], float)[:, 1])) if np.ndim(c["h_wall"]) else c["h_wall"]
     solid = lambda s: _solid_after(s, a, float(np.mean(k(T))), h, c["melt_C"], T_wall, T_set)
     slow = [x | {"solid_after_about_s": solid(1e-3 * x["cools_like_a_wall_of_mm"])} for x in findings.thick_places(part, g, v.origin)]
-    last, end, flow = slow[0]["solid_after_about_s"], c["eject_s"], c["flow_cm3_s"] if c["flow_cm3_s"] is not None else float(f"{1e6 * volume / c['fill_time_s']:.4g}")
-    filling = 1e6 * volume / float(np.mean(np.array(flow, float)[:, 1]) if np.ndim(flow) else flow)
+    last, end, flow = slow[0]["solid_after_about_s"], c["eject_s"], c["flow_cm3_s"] if c["flow_cm3_s"] is not None else float(f"{1e6 * cavities * volume / c['fill_time_s']:.4g}")
+    more, seals = None, []
+    if c["runners"]:
+        more, seals, said = _about_runners(c, v, doc, eos, flow, solid, lambda d: _rod_solid_after(d, a, float(np.mean(k(T))), c["runners"]["h_wall"] or h, c["melt_C"], T_wall, T_set))
+        remarks += said
+    filling = (1e6 * cavities * volume + (more["volume_cm3"] if more else 0.0)) / float(np.mean(np.array(flow, float)[:, 1]) if np.ndim(flow) else flow)
     if last is None:
         remarks.append(f"the mould ({T_wall:.3g} C) is hotter than the temperature at which the plastic sets ({T_set:.3g} C): it will not become solid")
     elif last > 0.9 * end:
@@ -289,11 +329,16 @@ def check(path, change: dict | None = None) -> dict:
     land = gate & ~part if (gate & ~part).any() else None
     neck = None if land is None else results.sealed(v.part, part, land, shape.slow_to_cool(v.part, g, land))           # the thinnest place on the way from the gate to the part
     freeze, held = None if neck is None else solid(neck), max([t for t, p in c["pack_MPa"] if p >= 0.5 * max(q for _, q in c["pack_MPa"])], default=0.0)
+    early = [x for x in seals if x is not None]
+    if early and (freeze is None or min(early) < 0.9 * freeze):
+        if freeze:
+            remarks.append(f"the thinnest place of the runners is solid after about {min(early):g} s, before the gate in the grid ({freeze:g} s): it decides how long packing acts")
+        freeze = min(early)
     if freeze and filling + held < 0.9 * freeze:
         remarks.append(f"the gate needs at least {freeze:g} s until it is solid, up to twice as long while melt flows through it, and the packing pressure ends after {filling + held:.3g} s: plastic will flow back out. Intended?")
     remarks += case.assumed(c)
     cells = int(v.part.sum())
     return {"case": str(path), "name": c["name"], "ready": True, "grid": list(v.part.shape), "cell_mm": [float(f"{1e3 * h:.4g}") for h in g[:3]], "cells": cells, "modelled_fraction": 1 / share, "volume_cm3": float(f"{1e6 * volume:.4g}"),
             "cells_across": {"thinnest_5pct_of_the_part": int(np.percentile(across[v.part], 5)), "gate": case.cells_across_gate(across, gate)}, "gate_cells": int(gate.sum()), "cut_off_share": float(f"{1 - part.sum() / cells:.3g}"),
-            "flow_cm3_s": flow, "walls_solid_after_about_s": times, "gate_solid_after_at_least_s": freeze, "slowest_places": slow, "material": about["material"], **({"inserts": case._about_inserts(c, v)} if c["inserts"] else {}),
+            "flow_cm3_s": flow, **({"runners": more} if more else {}), "fills_in_about_s": float(f"{filling:.3g}"), "walls_solid_after_about_s": times, "gate_solid_after_at_least_s": freeze, "slowest_places": slow, "material": about["material"], **({"inserts": case._about_inserts(c, v)} if c["inserts"] else {}),
             "about_s": seconds(cells, packing_steps(end if last is None else last, max(end - filling, 0.0), c["numerics"]["dt_max"]), in_mould), **({} if tool is None else {"mould_cells": in_mould}), "results": str(c["output"] / c["name"]) + ".json", "remarks": remarks}

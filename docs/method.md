@@ -5,6 +5,7 @@ One regular grid of box-shaped cells covers the part. A cell belongs to the part
 | Step | Model | Module |
 |---|---|---|
 | Mould | transient heat conduction in the steel over repeated cycles; cooling channels, straight, bent or of any shape, with a film coefficient from the flow rate (Gnielinski) | `mould.py`, `core/mould.py` |
+| Runners | optional network of channels in one dimension, with the temperature over their cross-section, tied to the gates | `runner.py`, `core/feed.py` |
 | Filling | three-dimensional creeping flow, volume-of-fluid front, energy equation with viscous heating; shear-thinning melt | `core/fill.py`, `core/stokes.py` |
 | Crystallisation | Schneider's equations or Nakamura's rule, coupled with temperature, volume and viscosity | `crystal.py`, `core/crystal.py` |
 | Packing and cooling | compressible creeping flow with the two-domain Tait equation; Maxwell modes carry the stress of the solidifying plastic | `core/pack.py`, `viscoelastic.py` |
@@ -31,6 +32,20 @@ In packing, the mass of each cell is the conserved quantity. A cell below zero p
 **What is still melt at ejection** sets outside the mould without pressure. Its mass then fills only part of its cell; the rest counts as void, as it does for plastic that solidifies without pressure in the mould. A sink mark or void is given as a depth: the void along the line through the wall, and where walls meet, the share that is missing near by times the largest ball that fits in there.
 
 **How long a place needs to cool** is estimated before the run from a part with an even source of heat and cold walls: the temperature in it gives the thickness of the plate whose middle is as far from the walls. With the first term of the series for that plate, the resistance at the wall, and mean properties, the times for the slowest place were 6 % below to 10 % above those of the run, for a small ABS housing and for the tray of the examples with four and six cells across its walls. For the gate the estimate is a lower limit, because melt that flows keeps it warm: there the runs gave 1.3 to 1.9 times as long. With only two cells across a wall it is the run that is off: no cell lies in the middle of the wall, and the gate of the tray froze after 7.4 s instead of 11.6 s.
+
+## Runners
+
+Sprue, runners and gates can be cells of the grid, or a network of channels between the nozzle and the cavity (`runners` in the case file). A channel is cut into pieces along its length, and each piece into 24 layers from its middle to its wall.
+
+**Pressure drop.** The shear stress grows linearly from the middle to the wall. The viscosity law gives the shear rate that belongs to it in every layer, at the temperature and pressure there; integrals over the layers give velocity, flow and the heat of shearing. No formula is fitted. A round channel and a wide slot agree with the exact solutions of a Newtonian and of a power-law melt within 0.01 %. A rectangle is a slot corrected with the exact solution for a Newtonian melt; if it is higher than 0.4 times its width, a round channel with the same drop. A trapezoid counts as the rectangle of the same height and area.
+
+**Network.** The channels form a tree without loops. All flows and pressures are solved together by Newton's method, one pass from the gates to the nozzle and back per iteration. Flows are totals over all equal channels of the mould, so one of several equal cavities can stand for all.
+
+**Heat.** Conduction from layer to layer and into the steel is implicit; each layer moves on along its stream line, also where channels branch. Crystallisation and the warming of melt under pressure are as in the grid. A channel is frozen when its middle is solid.
+
+**Coupling.** At a gate, runner and cavity exchange melt at a rate proportional to the difference of their pressures; the factor is the conductance of the runner up to its last branch, from the same Newton step. It enters the equations of the cavity in the cells of the gate like a compressibility. Both sides are repeated until their pressures differ by less than 1 % of that at the nozzle, which takes one to three flow solves per time step. The flow out of the nozzle is met exactly while it is given, and the mass of runner and cavity together changes by what the nozzle delivers, to rounding error.
+
+**What it leaves out.** Extra pressure drop at bends, branches and sudden changes of the section; swirls there. Layers stay where they are in their channel: after a branch, both arms get the same mixture of hot and cold melt. In real moulds the hot layer from near the wall ends up on one side, and therefore *geometrically balanced moulds with 8 or more cavities fill unevenly*. **This program will show them as balanced.** The steel around the runners does not get warmer from their heat; with cooling channels it has the temperature that the part alone gives there. The same runner in the grid, as the check: [comparison](validation.md#a-runner-as-a-network-and-in-the-grid).
 
 ## Heat
 
@@ -80,4 +95,4 @@ The part is freed from the mould and cooled to room temperature in one linear-el
 
 ## What is not modelled
 
-The effect of fibres on the flow and on heat conduction, long fibres, two-component parts, runners as one-dimensional networks (a runner can be part of the STL), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. The coolant does not warm up along its channel, and bends do not change its film coefficient. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.
+The effect of fibres on the flow and on heat conduction, long fibres, two-component parts, the uneven filling of branched runners through shear heating (see [Runners](#runners)), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. The coolant does not warm up along its channel, and bends do not change its film coefficient. In the plane of the wall the part sticks to the mould until ejection, also after it has come off the wall; a real part may slide, or shrink onto a core and hold on to it.

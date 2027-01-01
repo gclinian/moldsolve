@@ -15,14 +15,14 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from . import composite, crystal, fibre, findings, query, report, results, shape, vtk
+from . import composite, crystal, fibre, findings, query, report, results, runner, shape, vtk
 from .grid import Spacing
 from .materials import has as material_has
 from .materials import find, load_yaml, overview, table_value, thermal
 from .mould import Channel, build, pipe_film
 from .pvt import tait_from_yaml
 from .results import PackResult
-from .schema import CASE, CHANNEL, GATE, INSERT, REGION, CaseError, completed, problems
+from .schema import CASE, CHANNEL, GATE, INSERT, REGION, RUNNER, CaseError, completed, problems
 from .viscoelastic import sets_at, solid_from_yaml
 
 
@@ -102,6 +102,11 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
         regions += c["gates"]
         if c["gates"] and not any(x["opens_s"] == 0 and not x["opens_when_reached"] for x in c["gates"]):
             say("gates", "at least one gate must be open from the start")
+    if has("runners") and sound("runners"):
+        q = c["runners"] = completed(c["runners"], CASE["properties"]["runners"])
+        q["channels"] = [completed(x, RUNNER) for x in q["channels"]]
+        for at, text in _wrong_runners(q, len(c["gates"]) if sound("gate", "gates") else None):
+            say(at, text)
     if sound("cut_off"):
         c["cut_off"] = [x | {"at": "cut_off" if isinstance(c["cut_off"], dict) else f"cut_off[{i}]"} for i, x in enumerate(each("cut_off"))]
         regions += c["cut_off"]
@@ -192,6 +197,9 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
                 say("melt_C", f"the melt must be above the solidification temperature, {T:.0f} C")
             if has("wall_C") and not c["wall_C"] < T:
                 say("wall_C", f"the wall must be below the solidification temperature, {T:.0f} C")
+            for i, x in enumerate(c["runners"]["channels"] if has("runners") and sound("runners") else ()):
+                if x["heated_C"] is not None and not x["heated_C"] > T:
+                    say(f"runners.channels[{i}].heated_C", f"a hot runner must be above the solidification temperature, {T:.0f} C")
     if has("stl") and sound("stl"):
         c["stl"] = [file("stl", x) for x in ([c["stl"]] if isinstance(c["stl"], str) else c["stl"])]
     for r in regions:
@@ -202,6 +210,75 @@ def load_case(path, output=None, change: dict | None = None) -> dict:
     c["name"], c["text"], c["given"] = c["name"] or path.stem, text, given
     c["output"] = path.parent / c["output"] if output is None else Path(output)
     return c
+
+
+def _lines(q: dict) -> list[tuple]:
+    """The channels of the runners as runner.tree wants them."""
+    out = []
+    for x in q["channels"]:
+        if x["diameter_mm"] is not None:
+            d = np.broadcast_to(np.array(x["diameter_mm"], float), 2) * 1e-3
+            ends = tuple(runner.round_(float(a)) for a in d)
+        else:
+            ends = (runner.trapezoid(*(None if x[k] is None else x[k] * 1e-3 for k in ("width_mm", "height_mm", "bottom_width_mm"))),) * 2
+        out.append((np.array(x["path_mm"], float) * 1e-3, ends, x["count"], None if x["heated_C"] is None else x["heated_C"] + 273.15))
+    return out
+
+
+def _wrong_runners(q: dict, gates: int | None) -> list[tuple]:
+    """What is wrong with the runners by themselves, as (entry, problem)."""
+    out = []
+    for i, x in enumerate(q["channels"]):
+        at = f"runners.channels[{i}]"
+        if (x["diameter_mm"] is None) == (x["width_mm"] is None and x["height_mm"] is None and x["bottom_width_mm"] is None) or (x["diameter_mm"] is None and None in (x["width_mm"], x["height_mm"])):
+            out.append((at, "give either diameter_mm, or width_mm and height_mm (and bottom_width_mm for a trapezoid)"))
+        if (np.linalg.norm(np.diff(np.array(x["path_mm"], float), axis=0), axis=1) < 1e-3).any():
+            out.append((f"{at}.path_mm", "two points that follow each other are the same"))
+        if x["count"] != int(x["count"]):
+            out.append((f"{at}.count", "must be a whole number"))
+    if q["cavities"] != int(q["cavities"]):
+        out.append(("runners.cavities", "must be a whole number"))
+    if out:
+        return out
+    try:
+        channels = runner.tree(_lines(q), np.array(q["nozzle_mm"], float) * 1e-3)
+    except runner.Problem as e:
+        return [("runners" if e.channel is None else f"runners.channels[{e.channel}]", str(e))]
+    ends = runner.ends(channels)
+    for i in ends:
+        if channels[i].count != q["cavities"]:
+            out.append((f"runners.channels[{channels[i].given}].count", f"{channels[i].count:g} of this channel lead to {q['cavities']:g} equal cavities: the last channel before a gate is there once for every cavity"))
+    if gates is not None and len(ends) != gates:
+        places = ", ".join(f"{_place(1e3 * channels[i].path[-1])}" for i in ends)
+        out.append(("runners.channels", f"the runners end at {len(ends)} places, {places}, and the case has {gates} gate{'s' * (gates != 1)}: every end needs a gate, and every gate an end"))
+    return out
+
+
+def network(c: dict, v: shape.Voxels) -> list:
+    """The channels of the runners, each end with its gate, and with the ones that the planes of symmetry add."""
+    q, unit, h = c["runners"], c["stl_unit_mm"] * 1e-3, np.array(v.g[:3])
+    channels = runner.tree(_lines(q), np.array(q["nozzle_mm"], float) * 1e-3)
+    cells = [v.origin + (np.argwhere(_region(v, x, unit)) + 0.5) * h for x in c["gates"]]
+    ends, taken = runner.ends(channels), {}
+    for i in ends:
+        end = channels[i].path[-1]
+        far = [float(np.linalg.norm(np.maximum(np.abs(x - end) - h / 2, 0), axis=1).min()) for x in cells]
+        g, at = int(np.argmin(far)), f"runners.channels[{channels[i].given}]"
+        if far[g] > max(channels[i].section[1].half, float(np.linalg.norm(h))):
+            raise CaseError([{"at": at, "problem": f"its end at {_place(1e3 * end)} is {1e3 * far[g]:.3g} mm away from the nearest gate, {c['gates'][g]['at']}"}])
+        if g in taken:
+            raise CaseError([{"at": at, "problem": f"its end at {_place(1e3 * end)} lies at {c['gates'][g]['at']}, where channel {channels[taken[g]].given} ends already"}])
+        taken[g] = i
+        channels[i] = channels[i]._replace(gate=g)
+    for ax in range(3):
+        if v.g.sym[2 * ax]:
+            for i, x in enumerate(channels):
+                d = x.path[:, ax] - v.origin[ax]
+                if (d < -runner.NEAR).any():
+                    raise CaseError([{"at": f"runners.channels[{x.given}]", "problem": f"it goes behind the plane of symmetry {'xyz'[ax]} = {1e3 * v.origin[ax]:g} mm. Give only the channels on the side that is modelled, and those in the plane"}])
+                if (d > runner.NEAR).any():
+                    channels[i] = x._replace(count=2 * x.count)
+    return channels
 
 
 def _region(v: shape.Voxels, r: dict, unit=1e-3):
@@ -321,9 +398,9 @@ def mesh(c: dict):
     if n > 1:                                                       # cells that touch only along an edge do not exchange melt
         size, home = np.bincount(label.ravel())[1:], np.unique(label[gate])
         lost = 1 - size[home - 1].sum() / size.sum()
-        if len(home) > 1 or lost > 0.01:
+        if len(home) > (1 if len(home) == 1 else shape.bodies(np.concatenate([shape.read_surface(f, unit) for f in c["stl"]]))) or lost > 0.01:
             raise ValueError(f"on this grid the part falls into {n} separate pieces ({lost:.1%} of it cannot be reached from the gate): use smaller cells" + (", or take plastic that an insert encloses out of the part" if c["inserts"] else ""))
-        v, remarks = v._replace(part=label == home[0]), [f"{lost:.2%} of the volume was cut off by the grid and left out"]
+        v, remarks = v._replace(part=np.isin(label, home)), [f"{lost:.2%} of the volume was cut off by the grid and left out"] if lost else []
     part = v.part.copy()
     for r in c["cut_off"]:
         part &= ~_region(v, r, unit)
@@ -418,6 +495,108 @@ def _wall_temperature(c, v, cycle, num):
     return wall
 
 
+def _runner_wall(c, channels, mould=None, cycle=None) -> tuple[np.ndarray, list[str]]:
+    """Temperature of the mould around every channel, K, and remarks. With cooling it is that of the steel there, mean over the cycle."""
+    q, C0 = c["runners"], 273.15
+    if q["wall_C"] is not None or not c["cooling"]:
+        return np.full(len(channels), (c["wall_C"] if q["wall_C"] is None else q["wall_C"]) + C0), []
+    cool = float(np.mean([x["coolant_C"] for x in c["cooling"]["channels"]])) + C0
+    if cycle is None:
+        return np.full(len(channels), cool), []
+    mid, T = [(e[1:] + e[:-1]) / 2 for e in mould.edges], cycle.T_mean
+    from scipy.ndimage import distance_transform_edt
+    T = T[tuple(distance_transform_edt(np.isnan(T), return_distances=False, return_indices=True))]          # in a cavity or a channel, that of the steel next to it
+    out = []
+    for x in channels:
+        s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(x.path, axis=0), axis=1))]
+        at = np.stack([np.interp(np.linspace(0, s[-1], 21), s, x.path[:, i]) for i in range(3)], 1)
+        out.append(float(np.mean(T[tuple(np.abs(m[:, None] - at[:, i]).argmin(0) for i, m in enumerate(mid))])))
+    return np.array(out), [] if all(x.heated for x in channels) else ["runners: the mould around them has the temperature that the heat of the part alone gives there; `runners: {wall_C: ...}` sets another one"]
+
+
+def _feed(c, v, F, eos, k, cp, crystals, wall):
+    """The runners of a case, tied to the gates of a filling."""
+    from .core.feed import Feed
+    q, share, film = c["runners"], 2 ** sum(v.g.sym), c["h_wall"]
+    film = q["h_wall"] or ([[1e6 * p, h] for p, h in film] if np.ndim(film) else film)
+    net = runner.Network(network(c, v), runner.plastic(F.law, eos, k, cp, crystals), T_melt=F.T_melt, T_wall=wall, film=film, rho=1 / float(eos.v(2e7, F.T_melt)), per=share * q["cavities"])
+    return Feed(F, net, share)
+
+
+def _about_runners(c, v, feed, part, pr, t_fill, part_mass, shot_mass):
+    """What the summary says of the runners, of every gate and every channel, and remarks. pr: results of packing, or None after a short shot. Masses in kg, of one cavity as a whole."""
+    net, q, at, C0 = feed.net, c["runners"], feed.seen, 273.15
+    rows, per = feed.rows, q["cavities"]
+    num = lambda x, n=4: None if x is None or not np.isfinite(x) else float(f"{x:.{n}g}")
+    cold = ~net.hot
+    gates, said, T_end = [], [], at["T"]
+    came = feed.volume / max(feed.volume.sum(), 1e-300)
+    cavity = v.part
+    for g, x in enumerate(c["gates"]):
+        i = net.end_of[g]
+        began = next((t for t, *_, p, _, _ in rows if p[g] is not None), np.nan) if x["opens_s"] or x["opens_when_reached"] else net.when[i]           # behind a valve the melt waits
+        way, frozen = net.sealed(g), None
+        if pr is not None:
+            here = feed.fill.num.unpack(feed.fill.gates[g]) & cavity
+            closed = results.sealed(cavity, part, here & ~part if (here & ~part).any() else here, pr.t_freeze)
+            both = [t for t in (way, None if closed is None else t_fill + closed) if t is not None]
+            frozen = min(both) if both else None
+            if way is not None and (closed is None or way < 0.9 * (t_fill + closed)):
+                n = net.of[net.way(g)][np.nanargmin(net.frozen[net.way(g)])]
+                said.append(f"{x['at']}: the runner freezes before the gate, in channel {net.channels[n].given}, {way:.3g} s after the start of injection")
+        gates.append({"gate": x["at"], "reached_s": num(began), "share_of_the_plastic": num(came[g], 3), "pressure_MPa": num(at["p"][i] / 1e6) if at["which"][g] else None, "temperature_C": num(at["T"][i] - C0) if at["which"][g] else None, "frozen_s": num(frozen)})
+    channels = []
+    for n in range(len(q["channels"])):
+        mine = np.flatnonzero(np.array([x.given for x in net.channels])[net.of] == n)
+        a = net.up[mine[0]]
+        above, T0 = (at["P"], net.T_melt) if a < 0 else (at["p"][a], T_end[a])
+        full = mine[at["f"][mine] >= runner.FULL]
+        drop = above - at["p"][full].min() if len(full) else None
+        channels.append({"channel": n, "pressure_drop_MPa": None if drop is None else 0.0 if abs(drop) < 1e-3 * at["P"] else num(drop / 1e6), "shear_rate_max_1_s": num(feed.rate_max[mine].max(), 3),
+                         "melt_gets_hotter_by_C": num(T_end[full[-1]] - T0, 3) if len(full) else None, "solid_after_s": num(net.frozen[mine].max()) if cold[mine[0]] and np.isfinite(net.frozen[mine]).all() else None})
+    out = {"volume_cm3": num(1e6 * net.V[cold].sum()), "cavities": int(per), "nozzle_MPa": num(at["P"] / 1e6), "gates_MPa": [x["pressure_MPa"] for x in gates]}
+    if pr is not None:
+        mass = float(net.mass[cold].sum())
+        melt = cold & ~np.isfinite(net.frozen)
+        out |= {"mass_g": num(1e3 * mass), "share_of_the_shot": num(mass / (mass + per * shot_mass), 3) if cold.any() else 0.0, "solid_after_s": None if melt.any() or not cold.any() else num(net.frozen[cold].max()),
+                "melt_left_at_ejection": num(float((net.w[melt] * ~net.solid[melt] * net.V[melt, None]).sum() / max(net.V[cold].sum(), 1e-300)), 3) if cold.any() else 0.0}
+        if melt.any():
+            n = net.channels[net.of[melt][np.argmax(net.H[melt])]].given
+            said.append(f"the runners are still melt in the middle at ejection, the thickest of these places is in channel {n}: they may stretch or break off, and they can decide the cycle time. A later eject_s shows when they are solid (runners.solid_after_s)")
+    lag = [x["reached_s"] for x in gates]
+    if None in lag:
+        said.append(f"the melt never came to {', '.join(x['gate'] for x in gates if x['reached_s'] is None)}: " + ("it stops on the way" if pr is None else "the cavity was full before it got there"))
+    where, t0 = net.pieces() * 1e3, net.when
+    drawn = {"from_mm": where[:, 0].round(4), "to_mm": where[:, 1].round(4), "size_mm": (2e3 * np.where(net.m == 1, net.H, np.sqrt(net.A / np.array([x.count for x in net.channels])[net.of] / np.pi))).round(4), "channel": [net.channels[n].given for n in net.of], "hot": net.hot,
+             "filled_after_s": t0, "pressure_MPa": at["p"] / 1e6, "temperature_C": T_end - C0, "shear_rate_max_1_s": feed.rate_max, "solid_after_s": np.where(cold, net.frozen, np.nan)}
+    clean = lambda a: a if isinstance(a, list) else [None if x is None or not np.isfinite(x) else float(f"{x:.5g}") for x in np.asarray(a, float)] if np.ndim(a) == 1 else np.asarray(a).tolist()
+    keep = np.unique(np.linspace(0, len(rows) - 1, min(len(rows), 400)).round().astype(int))
+    history = {"runners": {"t": [rows[i][0] for i in keep], "nozzle_MPa": [rows[i][1] / 1e6 for i in keep], "nozzle_cm3_s": [1e6 * rows[i][2] for i in keep], "gates_MPa": [[None if x is None else num(x / 1e6) for x in rows[i][3]] for i in keep],
+                           "gates_cm3_s": [[num(1e6 * x / per) for x in rows[i][4]] for i in keep], "gates_C": [[None if x is None else num(x - C0) for x in rows[i][5]] for i in keep]}, "runner_pieces": {k: clean(a) for k, a in drawn.items()}}
+    return {"runners": out, "gates": gates, "channels": channels}, history, said
+
+
+def _write_runners(path, pieces):
+    """The runners as lines; ParaView makes tubes of them with its filter of that name, with size_mm as the diameter."""
+    ends = np.stack([pieces["from_mm"], pieces["to_mm"]], 1).astype(float)
+    vtk.write_vtu(path, ends.reshape(-1, 3), np.arange(2 * len(ends)).reshape(-1, 2), cell_data={k: np.array([np.nan if x is None else x for x in v], float) for k, v in pieces.items() if k not in ("from_mm", "to_mm")})
+
+
+def _about_cavities(part, g, origin, t_full, mass=None) -> list[dict]:
+    """Separate cavities of the model: [{from_mm, to_mm, full_s, mass_g}], or nothing if there is only one. mass: kg per cell."""
+    from scipy import ndimage
+    label, n = ndimage.label(part)
+    if n < 2:
+        return []
+    h, share, out = np.array(g[:3]), 2 ** sum(g.sym), []
+    for i, where in enumerate(ndimage.find_objects(label)):
+        m = label[where] == i + 1
+        lo = np.array([s.start for s in where])
+        t = t_full[where][m]
+        out.append({"from_mm": findings.mm(origin + lo * h), "to_mm": findings.mm(origin + np.array([s.stop for s in where]) * h), "full_s": None if np.isfinite(t).mean() < 0.95 else float(f"{np.nanmax(t):.4g}"), **({} if mass is None else {"mass_g": float(f"{1e3 * share * mass[where][m].sum():.4g}")})})
+    return out
+
+
 def _valves(c, v, F, t_fill=None):
     """Which gates are open, as a function of (time, filled fraction) for the filling."""
     masks = F.gates
@@ -484,13 +663,22 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     wall = F.T_wall = _wall_temperature(c, v, cycle, F.num)
     if c["inserts"]:
         F.inserts = _heat_of_inserts(c, v, F.num)
-    now = lambda s, t, d: f"  {s:5d}  {t:.4g} s  gate {d['p_gate'] / 1e6:.3g} MPa  "
+    feed, cavities = None, 1
+    if c["runners"]:
+        T_runner, more = _runner_wall(c, network(c, v), m if cycle else None, cycle)
+        feed = F.feed = _feed(c, v, F, eos, k, cp, crystals, T_runner)
+        cavities, net = c["runners"]["cavities"], feed.net
+        log(f"runners: {len(net.channels)} channels in {net.N} pieces, {1e6 * net.V[~net.hot].sum():.4g} cm3 cold and {1e6 * net.V[net.hot].sum():.4g} cm3 hot")
+        for r in more:
+            log("  note:", r)
+        remarks += more
+    now = lambda s, t, d: f"  {s:5d}  {t:.4g} s  {'nozzle' if feed else 'gate'} {d['p_gate'] / 1e6:.3g} MPa  "
     log(f"filling on {dev.name}")
     if np.ndim(c["flow_cm3_s"]):
         x, y = np.array(c["flow_cm3_s"], float).T
         flow = lambda t, frac: float(np.interp(frac, x, y)) * 1e-6 / share
     else:
-        flow = c["flow_cm3_s"] * 1e-6 / share if c["flow_cm3_s"] else float(cavity.sum() * g.vol / c["fill_time_s"])
+        flow = c["flow_cm3_s"] * 1e-6 / share if c["flow_cm3_s"] else float(cavities * cavity.sum() * g.vol / c["fill_time_s"])
     ts, ps = np.array(c["pack_MPa"], float).T
     begin = {}
 
@@ -522,6 +710,8 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     angle = results.weld_lines(cavity, velocity, g)
     cells = {"fill_time_s": nan(fr.fill_time), "front_temperature_C": nan(fr.T_front) - C0, "shear_rate_max_1_s": nan(fr.peak_rate), "shear_stress_max_MPa": nan(fr.peak_stress) / 1e6, "weld_line_meeting_angle_deg": angle,
              "wall_thickness_mm": np.where(cavity, results.thickness(cavity, g), np.nan) * 1e3}
+    if several := _about_cavities(part, g, v.origin, nan(fr.fill_time)):
+        out["cavities"] = several
     out |= {"weld_lines": findings.weld_lines(angle, cells["front_temperature_C"], g, v.origin), "weld_line_cells": int(np.isfinite(angle).sum())}
     if fibres:
         turned = np.asarray(box(F.A.numpy()), float)
@@ -537,6 +727,8 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     view = dict(cavity=cavity, spacing=g[:3], sym=g.sym, origin=v.origin, fields=cells)
 
     def write():
+        if feed:
+            _write_runners(f"{base}_runners.vtu", history["runner_pieces"])
         nodes, hexes, ijk = voxel_mesh(cavity, g)
         vtk.write_vtu(f"{base}_mould.vtu", 1e3 * (nodes + v.origin), hexes, cell_data={n: a[tuple(ijk.T)] for n, a in cells.items()})
         out.update(history=history, remarks=remarks)
@@ -546,6 +738,11 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     if fr.status == "short shot":
         remarks.append(f"short shot: the melt stops with {hf['fraction'][-1]:.1%} of the cavity filled. Packing and warpage were not calculated")
         out["clamp_force_max_kN"] = float(history["fill"]["clamp_force_kN"].max())
+        if feed:
+            more, extra, said = _about_runners(c, v, feed, part, None, t_fill, None, None)
+            out |= more
+            history |= extra
+            remarks += said
         out["wall_time_s"] = {"mould": t_mould - t0, "fill": t1 - t_mould}
         write()
         return _report(c, out, log, view)
@@ -557,7 +754,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     give = c["mould_compliance_um_per_MPa"] * 1e-12 / (np.percentile(shape.cells_across(cavity, g)[cavity], 5) * g.dz)
     P = Packing(F, eos, cp, glass=glass, thin=shape.across_wall(cavity, g) if glass else None, give=float(give), eta_solid=num["eta_solid"], cap_solid=num["eta_max"])
     valve = lambda t: np.logical_or.reduce([a & o for a, o in zip(F.gates, open_at(t_fill + t, 1.0))])
-    pr = P.run(lambda t: hold(late + t), gate=valve, t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], 
+    pr = P.run(lambda t: hold(late + t), gate=valve, valves=lambda t: open_at(t_fill + t, 1.0), t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], 
                progress=lambda s, d: log(now(s, t_fill + d["t"], d) + f"highest {d['p_max'] / 1e6:.3g} MPa  solid {d['solid']:.1%}"))
     t2, h = time.time(), pr.history
     if pr.status != "ok":
@@ -575,11 +772,21 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
         remarks.append(f"{failed[0]} solves in {steps} filling steps and {failed[1]} in {len(h['t'])} packing steps did not reach the tolerance")
     history["pack"] = {q: h[q] for q in ("t", "p_gate", "p_max", "mass", "solid")} | {"clamp_force_kN": clamp * h["opening_force"] / 1e3, "T_max_C": h["T_max"] - C0}
     closed = results.sealed(cavity, part, gate & ~part if (gate & ~part).any() else gate, pr.t_freeze)
+    if feed:
+        more, extra, said = _about_runners(c, v, feed, part, pr, t_fill, share * float(pr.mass[part].sum()), share * float(pr.mass[cavity].sum()))
+        out |= more
+        history |= extra
+        remarks += said
+        closed = None if any(x["frozen_s"] is None for x in out["gates"]) else max(x["frozen_s"] for x in out["gates"]) - t_fill
+    if several:
+        out["cavities"] = _about_cavities(part, g, v.origin, nan(fr.fill_time), pr.mass)
     if early := _ended_early(h["t"], h["mass"], np.array([hold(late + t) for t in h["t"]]), closed, t_fill):
         remarks.append(early)
     out |= {"clamp_force_max_kN": float(max(history["fill"]["clamp_force_kN"].max(), history["pack"]["clamp_force_kN"].max())), "hottest_C": float(max(hf["T_max"].max(), h["T_max"].max()) - C0),
             "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft, "all_solid_s": last[0]["solid_after_s"] if last else None, "last_to_solidify": last,
             "part_mass_g": 1e3 * share * float(pr.mass[part].sum()), "shot_mass_g": 1e3 * share * float(pr.mass[cavity].sum())}
+    if feed and last and last[0]["solid_after_s"] and (out["runners"]["solid_after_s"] or 0) > 1.1 * last[0]["solid_after_s"]:
+        remarks.append(f"the runners are solid after {out['runners']['solid_after_s']:.3g} s, the part after {last[0]['solid_after_s']:.3g} s: thinner runners would allow a shorter cycle, at the price of more pressure")
     cells |= {"solid_after_s": t_fill + pr.t_freeze, "pressure_at_solidification_MPa": pr.p_freeze / 1e6, "temperature_at_ejection_C": np.where(cavity, pr.T, np.nan) - C0,
               "volumetric_shrinkage_percent": np.where(cavity, 100 * (1 - np.where(cavity, pr.mass, 1) * (float(eos.v(0.0, T_room)) if crystals is None else np.asarray(eos.v_partly(0.0, T_room, pr.crystallised))) / g.vol), np.nan)}
     if crystals:
@@ -622,20 +829,23 @@ def finish(path, *, change=None, output=None, device=None, threads=None, log=par
 
 def _eject(c, doc, state, out, log, dev):
     """Free shrinkage and warpage after ejection; adds its numbers to `out`, writes the part, and returns what the web page shows of it."""
-    from .warpage import form_error, release, release_with_fibres
+    from scipy import ndimage
+
+    from .warpage import each_body, release, release_with_fibres
     how = c["numerics"]["elastic"]
     log("ejection and warpage")
     t0, g, part, T_room, eos = time.time(), Spacing(*(float(h) for h in state["spacing"]), tuple(bool(b) for b in state["sym"])), state["part"], c["room_C"] + 273.15, tait_from_yaml(doc)
     packed = PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised"))
-    held = {}
+    held = None
     if "inserts" in state:
         from .insert import metal
-        held = {"metal": metal(state["inserts"], [load_yaml(r["material"]) for r in c["inserts"]], state["insert_T"], T_room)}
+        held = metal(state["inserts"], [load_yaml(r["material"]) for r in c["inserts"]], state["insert_T"], T_room)
     if "fibres" in state:
-        w = release_with_fibres(part, g, packed, eos, composite.from_yaml(doc), state["fibres"], T_room, give=float(state["give"]), device=dev, **held)
+        free = lambda one, metal: release_with_fibres(one, g, packed, eos, composite.from_yaml(doc), state["fibres"], T_room, give=float(state["give"]), device=dev, metal=metal)
     else:
-        w = release(part, g, packed, eos, solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, **held, **({"device": dev} if how == "warp" else {}))
-    s, left, weight = form_error(w, g)
+        free = lambda one, metal: release(one, g, packed, eos, solid_from_yaml(doc), T_room, give=float(state["give"]), how=how, metal=metal, **({"device": dev} if how == "warp" else {}))
+    cavity = np.isfinite(packed.T) & (packed.mass > 0)
+    w, s, left, weight = each_body(part, g, free, held, ndimage.label(cavity if held is None else cavity | held.at)[1])
     size = np.linalg.norm(left, axis=1)
     dev = w.stress - np.trace(w.stress, axis1=1, axis2=2)[:, None, None] / 3 * np.eye(3)
     mises = np.sqrt(1.5 * (dev**2).sum((1, 2)))
@@ -651,7 +861,7 @@ def _report(c, out, log, view):
     base = c["output"] / c["name"]
     report.write(f"{base}.html", out, **view, case_text=c["text"])
     query.save(f"{base}_fields.npz", **view)
-    done = [".html", ".json", "_fields.npz", "_mould.vtu"] + (["_part.vtu"] if "warp" in out["wall_time_s"] else ["_state.npz"] if Path(f"{base}_state.npz").exists() else []) + ["_tool.vtr"] * ("mould" in out)
+    done = [".html", ".json", "_fields.npz", "_mould.vtu"] + (["_part.vtu"] if "warp" in out["wall_time_s"] else ["_state.npz"] if Path(f"{base}_state.npz").exists() else []) + ["_tool.vtr"] * ("mould" in out) + ["_runners.vtu"] * ("runners" in out)
     out["files"] = [f"{base}{e}" for e in done]
     Path(f"{base}.json").write_text(json.dumps(out, indent=1, default=lambda o: np.round(np.asarray(o, float), 9).tolist()))
     for n, x in out.items():

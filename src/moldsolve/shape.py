@@ -120,6 +120,28 @@ def winding(triangles, x, y, z) -> np.ndarray:
     raise ValueError(f"the surface is not closed, or its triangles do not all face outwards: {(n.sum(-1) != 0).mean():.1%} of the vertical lines enter the part without leaving it")
 
 
+def shells(t) -> np.ndarray:
+    """For every triangle the number of the closed surface it belongs to: triangles that share corners."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    step = 1e-6 * np.ptp(t, (0, 1)).max()
+    _, i = np.unique(np.round(t.reshape(-1, 3) / step).astype(np.int64), axis=0, return_inverse=True)
+    i = i.reshape(-1, 3)
+    n = int(i.max()) + 1
+    return connected_components(coo_matrix((np.ones(2 * len(i)), (np.concatenate([i[:, 0], i[:, 1]]), np.concatenate([i[:, 1], i[:, 2]]))), (n, n)), directed=False)[1][i[:, 0]]
+
+
+def bodies(t) -> int:
+    """How many separate bodies a surface describes: shells whose boxes do not touch."""
+    from scipy.sparse.csgraph import connected_components
+    of = np.unique(shells(t), return_inverse=True)[1].ravel()
+    n = int(of.max()) + 1
+    low, high = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+    np.minimum.at(low, of, t.min(1)), np.maximum.at(high, of, t.max(1))
+    touch = ((low[:, None] <= high[None]) & (high[:, None] >= low[None])).all(-1)
+    return int(connected_components(touch, directed=False)[0])
+
+
 class Voxels(NamedTuple):
     part: np.ndarray        # bool
     g: Spacing

@@ -5,7 +5,7 @@ so the injected volume is conserved to rounding error.
 
 Melt enters through open gates: groups of cells that are held at one common pressure, like the end of a nozzle or manifold. The flow rate is prescribed;
 because the equations are linear for a given viscosity, the pressure that belongs to it follows by scaling. Above the pressure limit of the machine the pressure is
-held instead and the flow falls.
+held instead and the flow falls. With a runner network (feed.py) every gate has its own pressure, flow and temperature, and all this refers to the nozzle.
 """
 import math
 from dataclasses import dataclass, field
@@ -18,6 +18,7 @@ from . import fibre
 from . import grid as gridmod
 from .crystal import Crystals, Kinetics, capacity, thicken
 from .device import Device
+from .feed import CLOSE, PASSES, PORT
 from .heat import Conduction, Content
 from .law import Law
 from .rheo import Wall, conduct, heating, layers, per_kelvin, rates, touch, viscosities
@@ -28,6 +29,7 @@ V3 = wp.vec3f
 A8, AI = wp.array(dtype=V8), wp.array(dtype=int)
 IS_FULL = 1.0 - 1e-3    # wider than the tolerance of the flow solver; what is missing is topped up from the front in the next step
 SWEEPS = 4
+SOURCE = HELD | PORT      # gate cells: full of the melt that comes in
 
 
 @wp.func
@@ -133,7 +135,7 @@ def measure(o: int, n: int, size: int, g: Grid, st: AB, x: AV, grouped: int, int
         s = st[c]
         if has(s, 1):
             d = div_at(g, x, c)
-            if has(s, 4):
+            if has(s, SOURCE):
                 q += d * g.vol
             elif not has(s, 2):
                 if grouped != 0:
@@ -174,22 +176,22 @@ def give(o: int, g: Grid, st: AB, x: AV, f: AD, par: AD, share: AD):
         for ax in range(3):
             out += wp.max(-low_flux(g, x, c, ax), D(0.0)) + wp.max(low_flux(g, x, nbr(g, c, 2 * ax + 1), ax), D(0.0))
         s = D(1.0)
-        if not has(st[c], 4) and out * par[1] > wp.max(f[c], D(0.0)):
+        if not has(st[c], SOURCE) and out * par[1] > wp.max(f[c], D(0.0)):
             s = wp.max(f[c], D(0.0)) / (out * par[1])
     share[c] = s
 
 
 @wp.kernel(enable_backward=False)
-def transport(o: int, g: Grid, st: AB, x: AV, f: AD, T: AF, shift: AV3, share: AD, par: AD, T_in: F, fn: AD, Tn: AF):
+def transport(o: int, g: Grid, st: AB, x: AV, f: AD, T: AF, shift: AV3, share: AD, par: AD, T_in: AF, fn: AD, Tn: AF):
     """Upwind step for the volume of melt and its heat. shift: see rheo.layers."""
     c = o + wp.tid()
     if not has(st[c], 1):
         fn[c] = D(0.0)
         Tn[c] = T[c]
         return
-    if has(st[c], 4):
+    if has(st[c], SOURCE):
         fn[c] = D(1.0)
-        Tn[c] = T_in
+        Tn[c] = T_in[c]
         return
     v, e = D(f[c]), D(0.0)                          # heat relative to T[c]
     for ax in range(3):
@@ -515,6 +517,8 @@ class Filling:
         self.f, self.f2, self.give = z(n), z(n), z(n)
         self.T, self.T2, self.src, self.share, self.when = z(n, F), z(n, F), z(n, F), z(n, F), z(n, F)
         self.T.fill_(self.T_melt), self.when.fill_(math.nan)
+        self.inlet_T, self.feed = z(n, F), None                     # temperature of the melt that comes in at the gates; feed.Feed, if they hang on runners
+        self.inlet_T.fill_(self.T_melt)
         self.speed, self.st2 = z(n, V3), z(n, wp.uint8)
         self.front, self.peak = z(n, F), z(n, wp.vec2f)
         self.front.fill_(math.nan)
@@ -562,7 +566,7 @@ class Filling:
             f, T = (self.f, self.f2), (self.T, self.T2)
             even = lambda f, T: groups and run(level, m, [*groups, st], [f, T])
             run(give, n, [g, st, fl.x, f[0], self.par], [self.give])
-            run(transport, n, [g, st, fl.x, f[0], T[0], self.shift, self.give, self.par, self.T_melt], [f[1], T[1]])
+            run(transport, n, [g, st, fl.x, f[0], T[0], self.shift, self.give, self.par, self.inlet_T], [f[1], T[1]])
             if fibres:
                 run(fibre.carry, n, [g, st, fl.x, f[0], self.give, self.par, self.inlet, self.A], [self.A2])
             even(f[1], T[1])
@@ -664,10 +668,11 @@ class Filling:
         self.flow.state.assign(st), self.f.assign(f), self.T.assign(T), self.flow.held.assign(held), self.when.assign(when)
         return added
 
-    def run(self, flow_rate, *, open_gates=None, p_limit=math.inf, stop_fraction=0.995, picard=1, tol=1e-3, drop=0.03, maxiter=60, cfl=1.0, max_steps=100000, progress=None, switch=None, hold=None) -> Filled:
+    def run(self, flow_rate, *, open_gates=None, p_limit=math.inf, stop_fraction=0.995, picard=1, tol=1e-3, drop=0.03, most=0.1, maxiter=60, cfl=1.0, max_steps=100000, progress=None, switch=None, hold=None) -> Filled:
         """flow_rate: m^3/s, a value or a function of (time, filled fraction). open_gates(time, fraction): for every gate, whether its valve is open. switch(time, fraction, p_gate) -> True
-        is the switch-over: filling ends there, or with hold(time since then) goes on under that pressure until the part is full."""
-        fl, num, vol = self.flow, self.num, self.flow.vol
+        is the switch-over: filling ends there, or with hold(time since then) goes on under that pressure until the part is full. With runners flow rate, limit, p_gate and hold are those at the
+        nozzle, and the time counts from the moment the melt leaves it."""
+        fl, num, vol, feed = self.flow, self.num, self.flow.vol, self.feed
         cav = num.kind == gridmod.CAVITY
         n_cav = int(cav.sum())
         rate = flow_rate if callable(flow_rate) else lambda t, x: flow_rate
@@ -676,37 +681,81 @@ class Filling:
         self.t_switch = None
         which, t, status = list(gates_at(0.0, 0.0)), 0.0, "ok"
         self.set_wall(0.0)
-        injected = self.open(which, 1e6)
+        injected = 0.0 if feed else self.open(which, 1e6)
         p_gate = 1e6
         rows = {k: [] for k in ("t", "fraction", "p_gate", "flow", "volume_error", "krylov", "residual", "substeps", "T_min", "T_max", "rate_max", "stress_max", "opening_force", "failed")}
         frac = injected / (n_cav * vol)
+        begun = False
         for step in range(max_steps):
-            if list(gates_at(t, frac)) != which:
+            fresh = not begun
+            if feed:
+                was, added = feed.which, feed.open(gates_at(t, frac))
+                injected, fresh = injected + added, feed.which != was
+            elif list(gates_at(t, frac)) != which:
                 which = list(gates_at(t, frac))
                 injected += self.open(which, p_gate)
             Q = rate(t, frac)
             krylov, failed = 0, 0
-            for i in range(picard if step else 12):
+            push = None if self.t_switch is None else hold(t - self.t_switch)
+            if feed and not any(feed.which):                        # the melt is still on its way through the runners
+                feed.aim(Q, p_limit, push)
+                dt, p_gate, now = feed.net.limit(), feed.net.P, feed.enters()
+                if not math.isfinite(dt) or now < 0.02 * Q:
+                    status = "short shot"
+                    break
+                feed.note(t)                                        # a step is as long as the melt needs for a piece of a runner: the pressure belongs to its beginning
+                began = t
+                feed.advance(dt)
+                t += dt
+                self.time.assign([t])
+                self.set_wall(t)
+                hot = feed.net.T[feed.net.f > 0]
+                for key, val in zip(rows, (began, frac, p_gate, now, 0.0, 0, 0.0, 0, hot.min(), hot.max(), 0.0, 0.0, 0.0, 0)):
+                    rows[key].append(float(val))
+                if switch and self.t_switch is None and switch(t, frac, p_gate):
+                    self.t_switch = t
+                    if hold is None:
+                        break
+                continue
+            for i in range(12 if fresh else PASSES if feed else picard):
                 self.update()
-                it, res = fl.solve(tol=tol, maxiter=maxiter, fresh=step == 0 and i == 0, drop=drop)
+                if feed:
+                    feed.aim(Q, p_limit, push)
+                if feed and not fresh and feed.idle(Q):             # every cavity that is open is full; the melt is on its way to another one
+                    it, res, fastest, outflow, a, now, miss = 0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0
+                    p_gate = feed.net.P
+                    break
+                it, res = fl.solve(tol=tol, maxiter=maxiter, fresh=not begun and i == 0, drop=0.0 if feed and fresh else drop, most=min(most, 0.03) if feed else most)        # where a gate has just opened, the last solution says nothing
                 krylov, failed = krylov + it, failed + (not fl.ok)
                 self.measure()
                 q0, fastest, outflow = self.parts[0][-1].numpy()[0][:3]
-                a = Q / q0 if q0 > 0 else math.nan
-                a = min(a, p_limit / p_gate) if self.t_switch is None else hold(t - self.t_switch) / p_gate
+                if feed:
+                    a, now, miss = feed.match()
+                else:
+                    a = Q / q0 if q0 > 0 else math.nan
+                    a = min(a, p_limit / p_gate) if push is None else push / p_gate
                 if not math.isfinite(a) or a <= 0:
                     status = "diverged"
                     break
                 self.par.assign([a, 0.0])
                 self.scale()
-                p_gate, now = p_gate * a, q0 * a
+                if feed:
+                    p_gate = feed.net.P
+                else:
+                    p_gate, now = p_gate * a, q0 * a
                 fastest, outflow = fastest * a, outflow * a
+                if feed and miss < CLOSE and i >= (3 if fresh else 0):
+                    break
+            begun = True
             if status != "ok":
                 break
-            if now < 0.02 * Q:                  # held at the limit, the melt has all but stopped
+            enters = feed.enters() if feed else now
+            if enters < 0.02 * Q:               # held at the limit, the melt has all but stopped
                 status = "short shot"
                 break
-            dt = min(cfl / fastest, (n_cav * vol - frac * n_cav * vol) / now)
+            dt = min(cfl / fastest if fastest > 0 else math.inf, (n_cav * vol - frac * n_cav * vol) / now if now > 0 else math.inf)
+            if feed:
+                dt = min(dt, feed.net.limit())
             n_sub = max(1, math.ceil(dt * outflow / 0.9))
             self.par.assign([1.0, dt / n_sub])
             for _ in range(n_sub):
@@ -714,6 +763,9 @@ class Filling:
             if self.fibres:
                 self.span.assign([dt])
                 self.turn()
+            if feed:
+                feed.advance(dt)
+                feed.note(t + dt)
             self.heat()
             self.set_wall(t + dt)
             self.conduction.step(dt, self.rhocp * self.low)
@@ -725,8 +777,10 @@ class Filling:
             self.volume(), self.watch()
             held_volume = float(self.parts[1][-1].numpy()[0][6]) * vol
             frac = held_volume / (n_cav * vol)
+            if feed and feed.seen is None and frac >= 0.95:
+                feed.keep()
             T_max, T_min, r_max, s_max = self.parts[2][-1].numpy()[0][:4]
-            for key, val in zip(rows, (t, frac, p_gate, now, held_volume / injected - 1, krylov, res, n_sub, -T_min, T_max, r_max, s_max, float(self.parts[3][-1].numpy()[0][0]), failed)):
+            for key, val in zip(rows, (t, frac, p_gate, enters, held_volume / injected - 1, krylov, res, n_sub, -T_min, T_max, r_max, s_max, float(self.parts[3][-1].numpy()[0][0]), failed)):
                 rows[key].append(float(val))
             if not math.isfinite(held_volume) or not math.isfinite(T_max):
                 status = "diverged"
@@ -743,4 +797,9 @@ class Filling:
         p = fl.x.numpy()[:, 3].copy()
         held = fl.state.numpy() & HELD > 0
         p[held] = p_gate
+        if feed:
+            fl.S.zero_(), fl.q.zero_()
+            feed.rate_max = feed.net.rate_max.copy()
+            if feed.seen is None:
+                feed.keep()
         return Filled(num, self.f.numpy().copy(), self.T.numpy().copy(), p, self.when.numpy().copy(), self.speed.numpy().copy(), self.front.numpy().copy(), *self.peak.numpy().T.copy(), {k: np.asarray(v) for k, v in rows.items()}, status)

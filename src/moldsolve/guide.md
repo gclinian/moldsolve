@@ -48,6 +48,7 @@ These values decide the result. Take them from the user, a data sheet or a publi
 - **Material.** `moldsolve materials` says which files are complete. Another grade or another plastic is another material: do not use `ps_678e` for "some ABS" without saying so. Your own file: copy a complete one and replace **every** value.
 - **Melt and mould temperature, flow rate or filling time, packing pressure and time, time of ejection.** For some materials `processed` has the settings of published experiments; they belong to those parts, not to yours.
 - **`h_wall`**, heat transfer between plastic and mould, W/m²K. Published experiments used 3000 (PS, ABS), and 1020 without pressure to 5384 at 100 MPa (HDPE): `[[0, 1020], [100, 5384]]`.
+- **Runners.** Diameters, lengths and number of cavities decide the pressure at the machine and the share of waste. Without them, say that the pressures are those at the gate.
 - **Where the gate is.** If the STL file has no gate, ask where the melt enters; a region of the part itself can serve as gate, but then its freezing, and with it packing and shrinkage, is not that of a real gate.
 
 ## Case file
@@ -70,6 +71,7 @@ eject_s: 25                                 # from the start of injection
 
 - `symmetry_mm: {y: 0}` halves the cells. Part, gate and cooling must all be symmetric about that plane.
 - `pack_pressure_MPa: 40` and `pack_time_s: 8` can take the place of `pack_MPa`; they are easier to vary.
+- Sprue and runners: `runners: {nozzle_mm: [-36, 0, 61], cavities: 2, channels: [{path_mm: [[-36, 0, 61], [-36, 0, 1]], diameter_mm: [3.5, 6]}, {path_mm: [[-36, 0, 1], [-6, 0, 1]], diameter_mm: 5, count: 2}]}`. Flow rate and all pressures of the case are then those at the nozzle. The last channel ends at the gate; `count` is how many of a channel the mould has. Equal cavities: `cavities`, and one of them in the STL. Different ones (family mould): all in the STL as separate bodies, `gates` with one for each. Hot runner: `heated_C`. `check` says how much pressure they need without a cold layer, and when they are solid.
 - Metal parts that are moulded in: `inserts: [{cylinder: [[12, 0, 0], [12, 0, 6]], radius: 2.5, hole_radius: 1.2, material: brass_cw614n, start_C: 30}]`. Ask for their material and temperature too.
 - `--set` changes any entry: `--set pack_MPa="[[0, 60], [8, 60], [8.1, 0]]"`, `--set switch_over.filled=0.98`, `--set gates[1].opens_s=0.4`. `null` takes an entry out: `--set fill_time_s=null --set flow_cm3_s=12`.
 - The results of a variant get their own name, so they do not overwrite the first ones. `--name` chooses it.
@@ -81,7 +83,8 @@ eject_s: 25                                 # from the start of injection
 | Question | Look at |
 |---|---|
 | Does it fill? | `status`, `filled`. A short shot stops there: no packing, no warpage |
-| Pressure and clamp force of the machine | `injection_pressure_max_MPa` (at the gate, without nozzle and runner), `clamp_force_max_kN` |
+| Pressure and clamp force of the machine | `injection_pressure_max_MPa` (at the nozzle with `runners`, else at the gate: then those of nozzle, sprue and runner come on top), `clamp_force_max_kN` |
+| Runners | `runners` (waste, when they are solid), `channels` (which one takes the pressure), `gates` and `cavities`: do all fill at the same time, with the same mass? |
 | Is packing effective? | `gate_frozen_s` must be earlier than the end of the packing pressure; otherwise melt flows back, and `remarks` says how much. Field `pressure_at_solidification_MPa` |
 | Cooling time | `all_solid_s`, and where in `last_to_solidify`; `solid_at_ejection` should be 1. Field `solid_after_s` |
 | Sink marks and voids | `deepest_sinks`, field `missing_depth_um` |
@@ -98,6 +101,8 @@ Compared with four published experiments on plates: cavity pressure within 1 to 
 
 With fibres, shrinkage and warpage were not compared with any measurement. The same is true of metal inserts. Not modelled: back pressure of trapped air, jetting, deformation of cores.
 
+Runner networks agree with the same runner on a fine grid within a few per cent, and were not compared with a measurement. **Moulds with 8 or more cavities on a branched runner fill unevenly in reality although all ways are equally long; here they come out even.** Say this if somebody asks about the balance of such a mould.
+
 ## When something goes wrong
 
 | Message | What to do |
@@ -105,6 +110,9 @@ With fibres, shrinkage and warpage were not compared with any measurement. The s
 | the surface is not closed | repair the mesh in the CAD program. Several closed shells that overlap are fine |
 | no cell of the part has its centre there | the region misses the part, lies behind the plane of symmetry, or is thinner than a cell |
 | the part falls into separate pieces | the grid is too coarse for a thin place: smaller `cell_mm` |
+| it is not connected to the nozzle; no channel begins at the nozzle | ends that meet must have the same coordinates |
+| the runners end at ... places | give a gate for every free end, or take the channel out |
+| the runner freezes before the gate | a thicker runner or gate land, or a shorter packing time: after that time the packing pressure no longer reaches the part |
 | short shot | higher `melt_C`, shorter `fill_time_s`, higher `pressure_limit_MPa`, a thicker gate |
 | still melt at ejection | later `eject_s`, or less plastic at the place that `last_to_solidify` names |
 | the mould is taken as rigid | give `mould_compliance_um_per_MPa` if it is known; else tell the user that shrinkage may come out too large |

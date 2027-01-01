@@ -6,10 +6,11 @@
 
 | Entry | Meaning |
 |---|---|
-| `stl`, `stl_unit_mm` | closed surface of the part, including its gate (and its runner, if it is to be modelled); one file or a list; several overlapping closed shells are allowed. STL, or STEP, IGES and BREP with `pip install -e ".[step]"` (Gmsh); those have their unit in the file, and round faces are divided until the volume is right within 0.1 % |
+| `stl`, `stl_unit_mm` | closed surface of the part, including its gate; its runner can be in it too, or be given as `runners`. Several separate cavities are allowed, each with a gate. One file or a list; several overlapping closed shells are allowed. STL, or STEP, IGES and BREP with `pip install -e ".[step]"` (Gmsh); those have their unit in the file, and round faces are divided until the volume is right within 0.1 % |
 | `cell_mm` | cell size, one number or `[x, y, z]` |
 | `symmetry_mm` | e.g. `{y: 0.0}`: model only the part above this plane |
 | `gate` **or** `gates` | where the melt enters, one [region](#regions) or a list of them. Put it at the far end of the gate land, not at the part itself |
+| `runners` | sprue, runners and gates as a network of channels, see [below](#runners). Flow rate and pressures are then those at the nozzle |
 | `cut_off` | region(s) removed before the part warps (the gate) |
 | `material` | name of a material that comes with the program (`moldsolve materials`), or your own [material file](#material-files) |
 | `melt_C`, `room_C` | temperatures of the melt and of the room |
@@ -17,10 +18,10 @@
 | `wall_regions` | parts of the wall with a temperature of their own, e.g. around a hot runner: a list of regions, each with `wall_C` |
 | `h_wall` | heat transfer between plastic and mould, W/m²/K: one value, or rows `[pressure in MPa, W/m²/K]` |
 | `inserts` | metal parts that are moulded in, see [below](#metal-inserts) |
-| `flow_cm3_s` **or** `fill_time_s` | flow rate: one value, or rows `[filled fraction, cm³/s]`; or the time in which the cavity fills |
+| `flow_cm3_s` **or** `fill_time_s` | flow rate: one value, or rows `[filled fraction, cm³/s]`; or the time in which the cavity fills. With symmetry it is the flow into the whole part, with `runners` the flow out of the nozzle for all cavities |
 | `pressure_limit_MPa` | above it the machine holds the pressure and the flow falls; the result can be a short shot |
 | `switch_over` | when filling passes to packing: at the first of `filled` (fraction), `pressure_MPa`, `time_s`. Without it, when the cavity is full |
-| `pack_MPa` | rows `[seconds after switch-over, pressure at the gate]` |
+| `pack_MPa` | rows `[seconds after switch-over, pressure at the gate]`, with `runners` at the nozzle |
 | `pack_pressure_MPa` and `pack_time_s` | instead of `pack_MPa`: a constant pressure for that time after switch-over, then none |
 | `eject_s` | ejection, seconds after the start of injection. Not known: set it long, `last_to_solidify` in the results then gives the cooling time |
 | `mould_compliance_um_per_MPa` | how much the mould opens under pressure (0 = rigid). Without it the mould is rigid too, and a remark says so |
@@ -34,6 +35,30 @@
 - `opens_s`: when its valve opens,
 - `opens_when_reached: true`: the valve opens as soon as melt from another gate arrives (sequential filling without a weld line),
 - `closes_s`: when it shuts.
+
+## Runners
+
+Without this entry the melt enters at the gate with `melt_C` and the pressure of the machine. With it, it starts at the nozzle, loses pressure, gets hotter by shearing and colder at the wall, and every gate has a pressure, a flow and a temperature of its own.
+
+```yaml
+runners:
+  nozzle_mm: [-36, 0, 61]                       # where the melt comes from the machine
+  cavities: 2                                   # equal cavities of which the STL shows one
+  channels:
+    - {path_mm: [[-36, 0, 61], [-36, 0, 1]], diameter_mm: [3.5, 6]}                  # sprue, a cone
+    - {path_mm: [[-36, 0, 1], [-8, 0, 1]], diameter_mm: 5, count: 2}                 # runner, one to each cavity
+    - {path_mm: [[-8, 0, 1], [-6, 0, 1]], width_mm: 6, height_mm: 2, count: 2}       # gate
+```
+
+- `path_mm`: points along the middle of the channel. The order of the channels and their directions do not matter; where the end of one touches another, that one branches. No loops.
+- `diameter_mm`: one value, or the values at the first and the last point. Or `width_mm` and `height_mm`, and `bottom_width_mm` for a trapezoid.
+- Every free end must lie at a `gate`, and every gate needs an end. If the gate land is already in the STL, end the network there; do not model it twice.
+- `cavities` and `count`: the STL shows one cavity and the mould has several equal ones. `count` says how many of a channel the mould has: 1 for the sprue, more after each branch. Cavities that differ, or are fed differently, belong into the STL as separate bodies, each with a gate; then `cavities` stays 1.
+- `symmetry_mm`: give only the channels on the side that is modelled, and those in the plane. What lies behind the plane is counted by itself.
+- `heated_C`: hot runner, full of melt from the start; its plastic is not waste. Valve gates: `opens_s` and `closes_s` at the gates.
+- `wall_C`, `h_wall`: of the cold runners, if they differ from the part.
+
+Time counts from when the melt leaves the nozzle, so `fill_time_s` in the results includes the filling of the runners. `fill_time_s` in the case file is for the cavity alone. In the results: `runners`, `gates`, `channels`, and `cavities` if the STL shows several. `NAME_runners.vtu` has the network as lines; in ParaView the filter *Tube* gives them their thickness (`size_mm`). What the network leaves out: [Method](method.md#runners).
 
 ## Cooling
 
