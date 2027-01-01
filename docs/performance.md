@@ -33,12 +33,13 @@ Warp compiles the kernels when they are first needed and keeps them in `~/.cache
 
 `validation/benchmark/run.py`: a quarter of a lens, cold skin and hot core (viscosities differ by a factor of 10⁴), tolerance 1e-4, from zero.
 
-| Cells in the cavity | Iterations | CPU (ms) |
-|---|---|---|
-| 7,466 | 11 | 8 |
-| 59,700 | 12 | 34 |
-| 201,624 | 13 | 120 |
-| 477,860 | 15 | 445 |
+| Cells in the cavity | Iterations | CPU (ms) | GPU (ms) |
+|---|---|---|---|
+| 7,466 | 11 | 8 | 10 |
+| 59,700 | 12 | 34 | 12 |
+| 201,624 | 13 | 120 | 15 |
+| 477,860 | 15 | 445 | 32 |
+| 1,132,382 | 16 | not measured | 66 |
 
 ## Comparisons with experiments
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- Orientation of short fibres during filling (`moldsolve.fibre`): Folgar-Tucker with reduced strain closure, and a closure that is exact for fibres that do not touch. From Python only (`Filling(..., fibres=Fibres(aspect=20, interaction=0.01))`). It has no effect on shrinkage and warpage yet, and has not been compared with measured orientations. With the usual interaction the closure is up to 0.05 to 0.08 off in simple shear (`tests/test_fibre.py`).
+
 ## 0.2.0
 
 - **New solvers in NVIDIA Warp** for flow, filling, packing, mould temperature and the elastic step. One program for CPU and GPU, no JAX needed. Examples on eight CPU cores: the ABS strip of the validation takes half a minute instead of 9 minutes, one condition of the shrinkage plate 15 seconds instead of 6 minutes.

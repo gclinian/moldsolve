@@ -1,0 +1,126 @@
+{
+  "provenance": {
+    "git_commit": "d164a6d2b77a7e1102c18e2eb74d6f13e6fe82e7",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "packages": {
+      "warp-lang": "1.20.1",
+      "jax": "0.12.2",
+      "jaxlib": "0.12.2",
+      "numpy": "2.5.5",
+      "scipy": "1.18.1"
+    },
+    "devices": [],
+    "seed": null,
+    "source": "synthetic"
+  },
+  "device": "NVIDIA GeForce RTX 4090",
+  "threads": 1,
+  "load_average": [
+    7.81396484375,
+    8.1630859375,
+    8.97119140625
+  ],
+  "cases": [
+    {
+      "nx": 48,
+      "viscosity": "constant",
+      "cells": 7466,
+      "solve_s": 0.010045144706964493,
+      "iterations": 12,
+      "residual": 6.27059112074898e-05,
+      "grid_s": 0.005062404088675976,
+      "ns_per_cell_iteration": 112.121000836732
+    },
+    {
+      "nx": 48,
+      "viscosity": "skin",
+      "cells": 7466,
+      "solve_s": 0.00963246775791049,
+      "iterations": 11,
+      "residual": 8.263240384735015e-05,
+      "grid_s": 0.005062404088675976,
+      "ns_per_cell_iteration": 117.28889459988908
+    },
+    {
+      "nx": 96,
+      "viscosity": "constant",
+      "cells": 59700,
+      "solve_s": 0.01260853884741664,
+      "iterations": 13,
+      "residual": 7.777135600839752e-05,
+      "grid_s": 0.025245430879294872,
+      "ns_per_cell_iteration": 16.24602351168231
+    },
+    {
+      "nx": 96,
+      "viscosity": "skin",
+      "cells": 59700,
+      "solve_s": 0.011884478852152824,
+      "iterations": 12,
+      "residual": 8.240863210043727e-05,
+      "grid_s": 0.025245430879294872,
+      "ns_per_cell_iteration": 16.58916646029149
+    },
+    {
+      "nx": 144,
+      "viscosity": "constant",
+      "cells": 201624,
+      "solve_s": 0.018127890769392252,
+      "iterations": 16,
+      "residual": 6.648964651865439e-05,
+      "grid_s": 0.08017418207600713,
+      "ns_per_cell_iteration": 5.619336850211362
+    },
+    {
+      "nx": 144,
+      "viscosity": "skin",
+      "cells": 201624,
+      "solve_s": 0.0152655690908432,
+      "iterations": 13,
+      "residual": 7.44177940083381e-05,
+      "grid_s": 0.08017418207600713,
+      "ns_per_cell_iteration": 5.824081188000818
+    },
+    {
+      "nx": 192,
+      "viscosity": "constant",
+      "cells": 477860,
+      "solve_s": 0.029454627074301243,
+      "iterations": 17,
+      "residual": 6.510398007292161e-05,
+      "grid_s": 0.19062254205346107,
+      "ns_per_cell_iteration": 3.6258006989865654
+    },
+    {
+      "nx": 192,
+      "viscosity": "skin",
+      "cells": 477860,
+      "solve_s": 0.03159685805439949,
+      "iterations": 15,
+      "residual": 4.991642838449398e-05,
+      "grid_s": 0.19062254205346107,
+      "ns_per_cell_iteration": 4.408105310397675
+    },
+    {
+      "nx": 256,
+      "viscosity": "constant",
+      "cells": 1132382,
+      "solve_s": 0.08382837101817131,
+      "iterations": 20,
+      "residual": 7.767327727731661e-05,
+      "grid_s": 0.48011977411806583,
+      "ns_per_cell_iteration": 3.701417499490954
+    },
+    {
+      "nx": 256,
+      "viscosity": "skin",
+      "cells": 1132382,
+      "solve_s": 0.06565562542527914,
+      "iterations": 16,
+      "residual": 7.641525523694598e-05,
+      "grid_s": 0.48011977411806583,
+      "ns_per_cell_iteration": 3.623756461229467
+    }
+  ]
+}

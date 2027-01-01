@@ -14,6 +14,7 @@ from typing import Any, Callable
 import numpy as np
 import warp as wp
 
+from . import fibre
 from . import grid as gridmod
 from .crystal import Crystals, Kinetics, capacity, thicken
 from .device import Device
@@ -482,9 +483,10 @@ def sensible(o: int, k: Kinetics, T: AF, melt: AF, rho: F, rc: AF):
 class Filling:
     """One part and its melt. gates: list of masks over the box; gate i is open at time t if open_gates(t)[i]. k: value or function of the temperature (K), or a pair, see `crystals`.
     rhocp: of the melt as it comes in. cp: function of the temperature, if the heat capacity is to change with it. h_wall: contact in W/m^2/K, or rows [pressure (Pa), contact].
-    crystals: crystal.Crystallisation; then cp and k may also be pairs, for the melt and for the plastic that has crystallised as far as it can."""
+    crystals: crystal.Crystallisation; then cp and k may also be pairs, for the melt and for the plastic that has crystallised as far as it can.
+    fibres: fibre.Fibres; then self.A holds their orientation. They do not act back on the flow."""
 
-    def __init__(self, part, gates, sym, h, law: Law | Callable, *, T_melt, T_wall, k, rhocp, h_wall, cp=None, crystals=None, device=None, num=None, levels=None):
+    def __init__(self, part, gates, sym, h, law: Law | Callable, *, T_melt, T_wall, k, rhocp, h_wall, cp=None, crystals=None, fibres=None, device=None, num=None, levels=None):
         dev = self.dev = device or Device()
         self.num = num = num or gridmod.number(part, sym)
         self.levels = levels or gridmod.levels(num, h, smallest=30)
@@ -524,6 +526,8 @@ class Filling:
         self.rc, self.low = z(n, F), 1.0 if cp is None else float(np.min(cp(np.arange(200.0, 802.0))) / cp(np.array([float(T_melt)]))[0])
         self.rc.fill_(self.rhocp)
         self.par, self.time, self.none = z(2), z(1), z(1, F)
+        self.fibres = fibre.make(dev, fibres) if fibres else None
+        self.A, self.A2, self.span = (z(n, fibre.V6), z(n, fibre.V6), z(1)) if fibres else (None,) * 3
         hv = V3(*fl.h)
         parts = [[z(m, V8) for m in fl.sizes] for _ in range(4)]
 
@@ -556,6 +560,8 @@ class Filling:
             even = lambda f, T: groups and run(level, m, [*groups, st], [f, T])
             run(give, n, [g, st, fl.x, f[0], self.par], [self.give])
             run(transport, n, [g, st, fl.x, f[0], T[0], self.shift, self.give, self.par, self.T_melt], [f[1], T[1]])
+            if fibres:
+                run(fibre.carry, n, [g, st, self.fibres, fl.x, f[0], self.give, self.par, self.A], [self.A2])
             even(f[1], T[1])
             for _ in range(SWEEPS if groups else 0):
                 run(gather, m, [*groups, st, f[1], T[1]], [have])
@@ -571,8 +577,11 @@ class Filling:
             run(settle, n, [st, s], [f[0], T[0]])
             if f[0] is not self.f:
                 dev.copy(self.f, f[0]), dev.copy(self.T, T[0])
+            if fibres:
+                run(fibre.inherit, n, [g, st, self.f, self.A2], [self.A])
 
         self.update, self.advance = update(0.0), dev.program(advance)
+        self.turn = dev.program(lambda: run(fibre.turn, n, [g, st, w.bits, self.fibres, fl.x, self.span], [self.A])) if fibres else None
 
         def measured():
             if groups:
@@ -638,6 +647,10 @@ class Filling:
         f[new], T[new], held[now] = 1.0, self.T_melt, pressure
         when = self.when.numpy().copy()
         when[new & np.isnan(when)] = self.time.numpy()[0]
+        if self.fibres:
+            A = self.A.numpy().copy()
+            A[new] = self.fibres.inlet
+            self.A.assign(A)
         self.flow.state.assign(st), self.f.assign(f), self.T.assign(T), self.flow.held.assign(held), self.when.assign(when)
         return added
 
@@ -688,6 +701,9 @@ class Filling:
             self.par.assign([1.0, dt / n_sub])
             for _ in range(n_sub):
                 self.advance()
+            if self.fibres:
+                self.span.assign([dt])
+                self.turn()
             self.heat()
             self.set_wall(t + dt)
             self.conduction.step(dt, self.rhocp * self.low)
