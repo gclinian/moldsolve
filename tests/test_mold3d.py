@@ -10,7 +10,7 @@ from moldsolve.reference import mold3d
 from moldsolve.core import mould as warp_mould
 from moldsolve.reference.fill3d import fill
 from moldsolve.grid import Spacing
-from moldsolve.mould import PART, Channel, build, graded, pipe_film
+from moldsolve.mould import PART, Channel, build, graded, merge, pipe_film
 from moldsolve.reference.pack3d import pack
 from moldsolve.pvt import Linear
 from moldsolve.rheology import newtonian
@@ -22,10 +22,8 @@ MELT = dict(k_part=0.1625, rhocp_part=1.823e6)
 @pytest.fixture(params=["warp", "jax"])
 def solver(request, device):
     if request.param == "jax":
-        return SimpleNamespace(steady=mold3d.steady, run_cycles=mold3d.run_cycles, most=60)
-    # The JAX solver treats whole lines of cells at once, which does not mind cells that are 1000 times longer than wide, as at the edge of the single channel's block.
-    # The one in Warp smooths cell by cell and needs more, but much cheaper, iterations there. Moulds in case files have cells of similar size (largest_cell_mm).
-    return SimpleNamespace(steady=lambda *a, **k: warp_mould.steady(*a, device=device, **k), run_cycles=lambda *a, **k: warp_mould.run_cycles(*a, device=device, **k), most=400)
+        return SimpleNamespace(steady=mold3d.steady, run_cycles=mold3d.run_cycles)
+    return SimpleNamespace(steady=lambda *a, **k: warp_mould.steady(*a, device=device, **k), run_cycles=lambda *a, **k: warp_mould.run_cycles(*a, device=device, **k))
 
 
 def slab(n=8, half=0.001, depth=0.03, h=5000.0, **kw):
@@ -50,7 +48,7 @@ def test_single_channel(solver):
     q, its = zip(*(channel_flow(solver, D, z, 1e9, 0.009 / n, n, n, 0.3, 0.3, False) for n in (45, 90)))
     err = [a / exact - 1 for a in q]
     print("error with 30 and 60 cells per diameter:", *(f"{e:+.2%}" for e in err), "iterations", its)
-    assert abs(err[1]) < 0.01 and its[1] < solver.most
+    assert abs(err[1]) < 0.01 and its[1] < 60
 
 
 @pytest.mark.parametrize("h", [1e9, 2e4])
@@ -168,3 +166,76 @@ def test_channel_with_bends(device):
     for wrong, word in ((np.array([[0, 12, 15], [24, 12, 15]]), "runs into the cavity"), (np.array([[0, 50, 5], [24, 50, 5]]), "no cell centre")):
         with pytest.raises(ValueError, match=word):
             block_with(Channel(None, None, D, 1e4, 300.0, path=1e-3 * wrong))
+
+
+def test_merged_cells(device):
+    """Away from cavity and channel the cells of the steel are larger than those of the grid: each cell of the grid belongs to one of them, no volume is lost, heat goes both ways alike,
+    and the wall of the cavity has the same temperature as without merging."""
+    from moldsolve.core import tree
+    D = 4e-3
+    m = block_with(Channel(None, None, D, 2e4, 300.0, path=1e-3 * np.array([[-1, 6, 7], [18, 6, 7], [18, 18, 7], [-1, 18, 7]])))
+    cells, all_ = merge(m), merge(m, levels=0)
+    steel = m.kind < 2
+    assert all_.n == steel.sum() and cells.n < 0.5 * all_.n and (cells.of[steel] >= 0).all() and (cells.of[~steel] == -1).all()
+    assert cells.total(m.volume) == pytest.approx(np.prod([cells.first(cells.width(a)) for a in range(3)], axis=0))                  # every one is a whole box
+    near = np.argwhere(m.kind == PART)[[0, -1]] + [[-1] * 3, [2] * 3]
+    assert (cells.level[cells.of[tuple(slice(a, b) for a, b in near.T)]] == 0).all()
+    pairs, film, pull, cap, wall = tree.couplings(m, cells, dict(k_part=0.2, rhocp_part=2e6, h_contact=3000.0))
+    levels = tree.hierarchy(cells, pairs, film, cap)
+    for L in levels:
+        from scipy.sparse import csr_matrix
+        A = csr_matrix((L.k[0].astype(float), L.to, L.start))
+        assert abs(A - A.T).max() < 1e-6 * abs(A).max() and L.cap[0].sum() == pytest.approx(cap[0].sum()) and L.film[0].sum() == pytest.approx(film[0].sum())
+    how = dict(T_part=500.0, k_part=0.2, rhocp_part=2e6, h_contact=3000.0, t_closed=10.0, t_open=3.0, device=device)
+    a, b = (warp_mould.run_cycles(m, merging=x, **how) for x in (None, dict(levels=0)))
+    off = a.at_skin - b.at_skin
+    print(f"{all_.n} cells, {cells.n} after merging; wall {b.at_skin.min():.1f} to {b.at_skin.max():.1f} K, difference {off.mean():+.3f} K, at most {abs(off).max():.3f} K; heat {a.heat_in / b.heat_in - 1:+.3%}")
+    assert abs(off).max() < 0.01 * (b.at_skin.max() - 300.0) and a.heat_in == pytest.approx(b.heat_in, rel=2e-3)
+
+
+def test_fields_of_the_mould_have_no_steps():
+    """Written to the grid, a temperature that changes linearly stays nearly so in the cells that were put together, and the others keep their value."""
+    part = np.zeros((24, 24, 24), bool)
+    part[11:13, 11:13, 11:13] = True
+    m = build(part, Spacing(1e-3, 1e-3, 1e-3, (False,) * 6), (0, 0, 0), (-20e-3, 44e-3, -20e-3, 44e-3, -20e-3, 44e-3), **STEEL)
+    cells = merge(m)
+    x = [0.5 * (e[1:] + e[:-1]) for e in m.edges]
+    want = 1e3 * (x[0][:, None, None] + 2 * x[1][:, None] - x[2])
+    steel, large = m.kind == 0, cells.spread(cells.level, 0) > 0
+    means = cells.total(np.where(steel, want, 0) * m.volume) / cells.total(m.volume)
+    steps, smooth = (np.abs(a - want) for a in (cells.spread(means), cells.smooth(means, m.edges)))
+    inside = large.copy()
+    for ax in range(3):                                         # the outermost cells have nothing beyond them
+        at = np.moveaxis(inside, ax, 0)
+        at[:6] = at[-6:] = False
+    print(f"{large.mean():.0%} of the grid in large cells; largest step {steps[large].max():.1f} K, after smoothing {smooth[inside].max():.2f} K")
+    assert large.mean() > 0.5 and np.array_equal(cells.smooth(means, m.edges)[steel & ~large], means[cells.of[steel & ~large]])
+    assert smooth[inside].max() < 0.25 * steps[inside].max()
+
+
+def test_no_heat_is_left_over_where_the_temperature_is_linear():
+    """In steel whose temperature changes linearly in any direction, as much heat enters every cell as leaves it, also where large and small cells meet and where cells are long."""
+    from moldsolve.core import tree
+    part = np.zeros((24, 24, 24), bool)
+    part[11:13, 11:13, 11:13] = True
+    m = build(part, Spacing(1e-3, 1e-3, 0.7e-3, (False,) * 6), (0, 0, 0), (-20e-3, 24e-3, 0, 40e-3, -30e-3, 16.8e-3), **STEEL)
+    cells = merge(m)
+    mid = np.stack([np.asarray(e)[cells.at[:, a]] + 0.5 * cells.first(cells.width(a)) for a, e in enumerate(m.edges)], 1)
+    outside = np.zeros(cells.n, bool)
+    for a in range(3):
+        outside |= (cells.at[:, a] == 0) | (mid[:, a] + 0.51 * cells.first(cells.width(a)) > m.edges[a][-1])
+    kind, ok = cells.first(m.kind), ~outside
+    pairs = tree.couplings(m, cells, None)[0]
+    i, j, k = (np.concatenate(x) for x in zip(*pairs))
+    ok &= np.bincount(i, kind[j] == PART, cells.n) == 0
+    for ax in range(3):                                             # the steel next to the empty cavity has a wall there
+        for d in (-1, 1):
+            at = np.argwhere(m.kind == PART)
+            at[:, ax] += d
+            ok[cells.of[tuple(at.T)]] = False
+    assert len(np.unique(cells.level[ok])) >= 3
+    for g in np.eye(3):
+        T = mid @ g
+        left = np.bincount(i, k.imag * (T[j] - T[i]), cells.n)
+        size = np.bincount(i, np.abs(k.imag * (T[j] - T[i])), cells.n)
+        assert np.abs(left[ok]).max() < 1e-9 * size.max()

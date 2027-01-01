@@ -11,14 +11,15 @@ from scipy import ndimage
 from . import case, findings, results, shape
 from .cad import SUFFIXES
 from .materials import load_yaml, overview, thermal
+from .mould import merge
 from .pvt import tait_from_yaml
 from .viscoelastic import sets_at, solid_from_yaml
 
 AXES = "xyz"
 TRAY = np.array([4740, 37920, 133414, 303360, 595200])              # cells; and s for filling and warpage, s for packing on 8 cores of a Ryzen 7 8700G and on an RTX 4090: docs/performance.md
 TIMES = {"cpu_8_cores": ([1.0, 4.9, 25, 74], [3.4, 12, 40, 93]), "rtx_4090": ([1.3, 2.4, 5.9, 9.3, 18.5], [3.7, 4.7, 7.9, 13, 23])}
-# Cells of the mould, and s for its steady cycle: the tray and the fan rotor in docs/performance.md. The largest was on a GPU that other work shared.
-MOULD = {"cpu_8_cores": ([159936, 591360, 1417416, 2395750], [2.7, 12, 46, 73]), "rtx_4090": ([159936, 591360, 1417416, 2740864, 8406828], [4.6, 4.1, 9.5, 17, 128])}
+# Cells of the mould after far ones were put together, and s for its steady cycle: the tray and the fan rotor in docs/performance.md.
+MOULD = {"cpu_8_cores": ([60155, 190383, 437164, 807590], [1.0, 4.7, 12, 26]), "rtx_4090": ([60155, 190383, 437164, 807590, 1969807], [2.4, 3.6, 4.8, 9.7, 24])}
 STEPS = 202         # of packing and cooling in those runs
 
 
@@ -252,9 +253,10 @@ def check(path, change: dict | None = None) -> dict:
     c = case.load_case(path, change=change)
     v, gate, part, remarks = case.mesh(c)
     doc, g, share = load_yaml(c["material"]), v.g, 2 ** sum(v.g.sym)
-    eos, tool = tait_from_yaml(doc), None
+    eos, tool, in_mould = tait_from_yaml(doc), None, 0
     if c["cooling"]:
         tool, _, more = case.tool(c, v, eos)
+        in_mould = merge(tool).n
         remarks += more
     for r in c["wall_regions"]:
         case._region(v, r, c["stl_unit_mm"] * 1e-3)
@@ -294,4 +296,4 @@ def check(path, change: dict | None = None) -> dict:
     return {"case": str(path), "name": c["name"], "ready": True, "grid": list(v.part.shape), "cell_mm": [float(f"{1e3 * h:.4g}") for h in g[:3]], "cells": cells, "modelled_fraction": 1 / share, "volume_cm3": float(f"{1e6 * volume:.4g}"),
             "cells_across": {"thinnest_5pct_of_the_part": int(np.percentile(across[v.part], 5)), "gate": case.cells_across_gate(across, gate)}, "gate_cells": int(gate.sum()), "cut_off_share": float(f"{1 - part.sum() / cells:.3g}"),
             "flow_cm3_s": flow, "walls_solid_after_about_s": times, "gate_solid_after_at_least_s": freeze, "slowest_places": slow, "material": about["material"], **({"inserts": case._about_inserts(c, v)} if c["inserts"] else {}),
-            "about_s": seconds(cells, packing_steps(end if last is None else last, max(end - filling, 0.0), c["numerics"]["dt_max"]), 0 if tool is None else tool.kind.size), **({} if tool is None else {"mould_cells": int(tool.kind.size)}), "results": str(c["output"] / c["name"]) + ".json", "remarks": remarks}
+            "about_s": seconds(cells, packing_steps(end if last is None else last, max(end - filling, 0.0), c["numerics"]["dt_max"]), in_mould), **({} if tool is None else {"mould_cells": in_mould}), "results": str(c["output"] / c["name"]) + ".json", "remarks": remarks}

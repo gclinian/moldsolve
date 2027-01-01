@@ -16,14 +16,32 @@ The tray of `examples/tray/`, half of it: 60 × 20 × 12 mm with 2 mm walls, fro
 | 0.25 | 303,360 | 72 / 6.3 | 93 / 13 | 2.0 / 3.0 | **167 / 22** |
 | 0.2 | 595,200 | not measured / 12 | not measured / 23 | not measured / 6.5 | **not measured / 41** |
 
-With the mould and its cooling channels calculated over 6 to 7 cycles first (`cooled.yaml`):
+With the mould and its cooling channels calculated over 6 cycles first (`cooled.yaml`):
 
-| Cell (mm) | Mould, CPU / GPU | **Total, CPU / GPU** |
-|---|---|---|
-| 1.0 | 2.7 / 4.6 | **7.2 / 9.8** |
-| 0.5 | 12 / 4.1 | **29 / 12** |
-| 0.333 | 46 / 9.5 | **113 / 24** |
-| 0.25 | not measured / 17 | **not measured / 39** |
+| Cell (mm) | Cells in the mould: grid, after far ones were put together | Mould, CPU / GPU | **Total, CPU / GPU** |
+|---|---|---|---|
+| 1.0 | 159,936 → 60,155 | 1.0 / 2.4 | **5.5 / 7.4** |
+| 0.5 | 591,360 → 190,383 | 4.7 / 3.6 | **21 / 11** |
+| 0.333 | 1,417,416 → 437,164 | 12 / 4.8 | **78 / 19** |
+| 0.25 | 2,740,864 → 807,590 | 26 / 9.7 | **193 / 32** |
+
+The fan rotor of `examples/fan/`, 120 mm across, with the mould, three channels and a brass insert, on the GPU:
+
+| Cell (mm) | Cells in the part | Cells in the mould | Mould | Fill | Pack and cool | Warp | **Total** |
+|---|---|---|---|---|---|---|---|
+| 0.75 | 90,842 | 3,492,810 → 879,082 | 9.7 | 5.0 | 13 | 3.0 | **31** |
+| 0.5 | 300,946 | 8,406,828 → 1,969,807 | 28 | 9.5 | 27 | 10 | **75** |
+| 0.333 | 1,017,662 | 21,708,135 → 4,476,815 | 81 | 34 | 104 | 42 | **260** |
+
+What the finer grid changes in the result:
+
+| Cell (mm) | Pressure at 95 % filled | Highest injection pressure | Gate frozen | All solid | Linear shrinkage | Largest warpage |
+|---|---|---|---|---|---|---|
+| 0.75 | 22.4 MPa | 50.3 MPa | 17.6 s | 23.1 s | 0.475 % | 0.150 mm |
+| 0.5 | 20.9 MPa | 28.2 MPa | 18.6 s | 22.7 s | 0.466 % | 0.145 mm |
+| 0.333 | 20.0 MPa | 31.4 MPa | 18.5 s | 23.3 s | 0.459 % | 0.139 mm |
+
+The highest pressure comes up in the last moments of filling, when the last corners close, and depends most on the grid.
 
 With a few thousand cells the CPU is as fast. The GPU is 2.3 times faster with 38,000 cells and 7.6 times with 300,000.
 

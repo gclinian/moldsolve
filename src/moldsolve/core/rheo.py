@@ -259,8 +259,8 @@ def layers(o: int, g: Grid, st: AB, on: int, w: Wall, T: AF, h: V3, gain: AF, Tp
                 if ((b >> (2 * ax + side)) & 1) == 1:
                     a = layer_at(g, st, on, w, T, c, ax, side, h[ax])
                     d = T[c] - w.T[c]
-                    if wp.abs(d) > F(1e-3):
-                        s += contact(w, c) * (a[0] - w.T[c]) / d / h[ax]
+                    if wp.abs(d) > F(1e-3):             # no heat flows from the wall into warmer plastic, also where the parabola through a warm neighbour says so
+                        s += wp.max(contact(w, c) * (a[0] - w.T[c]) / d, F(0.0)) / h[ax]
                     else:
                         k = conductivity(w, c)
                         s += k / (F(0.5) * h[ax] + k / contact(w, c)) / h[ax]

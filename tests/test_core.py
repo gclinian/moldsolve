@@ -354,6 +354,32 @@ def test_force_on_the_mould(device):
     assert r.history["opening_force"][-1] == pytest.approx(3e7 * 24 * h**2, rel=1e-3)
 
 
+def test_wall_that_gets_warmer_again(device):
+    """A still plate whose walls warm up and cool down again, in many columns with slightly different walls: in some of them the plastic at the wall has just about the temperature of
+    the wall, while it is warmer inside. The heat transfer per kelvin has no meaning there; it used to become negative, and the temperature jumped by a hundred kelvin."""
+    from scipy.integrate import solve_ivp
+    nz, n, dt, end, columns = 12, 240, 0.1, 30.0, 1000
+    wall = lambda t: WALL + 12.0 * np.sin(2 * np.pi * t / 9.0)
+    U = 1 / (1 / FILM + H / n / 2 / K)
+    flow = lambda t, T: np.diff(np.concatenate([[U * (T[0] - wall(t))], K * np.diff(T) * n / H, [U * (wall(t) - T[-1])]])) * n / H / RC
+    times = np.arange(1, round(end / dt) + 1) * dt
+    want = solve_ivp(flow, (0, end), np.full(n, float(MELT)), t_eval=times, method="LSODA", lband=1, uband=1, rtol=1e-7, atol=1e-4).y.reshape(nz, -1, len(times)).mean(1)
+    part, more = np.ones((columns, 1, nz), bool), np.linspace(0, 1, columns)[:, None, None]
+    F = Filling(part, [part & False], (True,) * 4 + (False, False), (1.0, 1.0, H / nz), lambda d: law.make(d, law.newtonian(), lambda T, p: np.log(100.0) + 0 * T, 1.0), T_melt=MELT, T_wall=lambda t: wall(t) + more * np.ones(part.shape), k=K, rhocp=RC, h_wall=FILM, device=device)
+    F.flow.state.assign(np.where(F.num.kind == 1, PART | FULL, 0).astype(np.uint8))
+    F.rc.fill_(RC)
+    error, least = np.zeros(len(times)), np.inf
+    for i, t in enumerate(times):
+        F.set_wall(t)
+        F.update()
+        least = min(least, F.gain.numpy().min())
+        F.conduction.step(dt, RC)
+        error[i] = np.abs(F.num.unpack(F.T.numpy())[:, 0] - want[:, i] - more[:, :, 0] * 0.5).max()
+    print(f"largest error of the mean temperature of a cell after 3, 10 and 20 s: {error[30:].max():.2f}, {error[100:].max():.2f}, {error[200:].max():.2f} K of {MELT - WALL:.0f} K; least heat transfer {least:.3g} W/m^3/K")
+    assert least >= 0
+    assert error[100:].max() < 1.5
+
+
 def test_conduction_with_crystallisation(device):
     """A plate whose heat capacity has the peak of crystallisation, 190 kJ/kg within some kelvin, and whose conductivity depends on the temperature, against a fine solution in
     enthalpy, written separately. With a heat capacity taken at the old temperature the peak would be stepped over."""

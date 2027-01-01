@@ -34,13 +34,15 @@ In packing, the mass of each cell is the conserved quantity. A cell below zero p
 
 ## Heat
 
-Implicit in all three directions. The cold layer at the wall is at first much thinner than a cell; a parabola that matches the mean temperatures of the first two cells and the heat flow through the contact takes its place. Conductivity, heat capacity and the contact between plastic and mould may depend on temperature and pressure. Enthalpy is conserved exactly when the heat capacity varies.
+Implicit in all three directions. The cold layer at the wall is at first much thinner than a cell; a parabola that matches the mean temperatures of the first two cells and the heat flow through the contact takes its place. Heat never flows from the wall into plastic that is warmer on average in that cell, even if the parabola says so. Conductivity, heat capacity and the contact between plastic and mould may depend on temperature and pressure. Enthalpy is conserved exactly when the heat capacity varies.
 
 The **mould** is calculated over repeated cycles until its temperature repeats itself. Each cycle is corrected with the steady state of its mean, and the cycles are combined by Anderson's method; 6 to 8 cycles are typical, where a real mould needs dozens to warm up. The heat given off to coolant and air then equals the heat taken from the part within about 0.1 %. The mould sees a part with constant properties and a given mass; the flow of the melt does not act back on it.
 
+Near the cavity the steel has cells as small as the part. Further away, and away from the channels, they are put together to larger ones, which leaves a quarter of them. Where a large cell touches small ones, all of these pass the same heat per area, which follows from their mean temperature ([Losasso, Fedkiw & Osher 2006](https://doi.org/10.1016/j.compfluid.2005.01.006)); a temperature that changes linearly is then reproduced exactly. In the files with the temperature of the mould, large cells are filled in linearly between their middles. In the tray and the fan rotor the surface of the cavity differs by less than 0.2 K from that on the full grid, and by less than 0.1 K on average.
+
 ## Solidification
 
-There is no "no-flow temperature" and no made-up viscosity of the solid, if the material file has data for it.
+There is no "no-flow temperature" and no made-up viscosity of the solid, if the material file has data for it. Only for the sake of the equation solver, the viscosity has an upper limit in packing: 10⁸ Pa s, and 3·10⁸ Pa s on the edges of cells that touch melt. Between 10⁸ and 3·10⁹ Pa s the second limit changed the mass in the fan rotor by 10⁻⁷.
 
 **With relaxation data** the deviatoric stress has a memory: every Maxwell mode relaxes with `tau_i a(T, p)`. Hot, the modes vanish within a time step and the viscosity rules; cold, nothing relaxes and the material is elastic. Give only the modes of the glass: a measured spectrum often continues into the melt, whose viscosity is already in the viscosity law, and the program refuses a spectrum that would count it twice. A cell counts as solid from the transition of the p-v-T data or from the temperature where stress lasts longer than 0.1 s, whichever comes first on cooling.
 

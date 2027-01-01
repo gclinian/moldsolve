@@ -6,7 +6,7 @@
 
 [![風扇葉輪的充填、保壓與冷卻，接著是模具溫度與翹曲後的零件](site/media/fan.webp)](https://gclinian.github.io/moldsolve/?lang=zh)
 
-*這是 MoldSolve 的實際計算結果，由網頁的檢視器繪製：虛構的 ABS 風扇葉輪，直徑 120 mm，三個針點澆口、黃銅軸襯與隨形冷卻水道，共 <!--cells-->300,946<!----> 格。[`examples/fan`](examples/fan/case.yaml) 可以重新計算。*
+*這是 MoldSolve 的實際計算結果，由網頁的檢視器繪製：虛構的 ABS 風扇葉輪，直徑 120 mm，三個針點澆口、黃銅軸襯與隨形冷卻水道，共 <!--cells-->1,017,662<!----> 格。[`examples/fan`](examples/fan/case.yaml) 可以重新計算。*
 
 [English](README.md)。其他文件目前只有英文：[方法](docs/method.md)、[設定檔](docs/case_file.md)、[和實驗比較](docs/validation.md)、[速度](docs/performance.md)、[變更紀錄](CHANGELOG.md)。
 

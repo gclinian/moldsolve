@@ -39,6 +39,7 @@ A8 = wp.array(dtype=V8)
 SOLID = 8
 SOFT = 1e-6             # 1/Pa, compressibility below zero pressure: 1 % of missing volume shows as -0.01 MPa
 PULL = 1e5              # Pa, tension across the wall at which a solid comes off it: one atmosphere (see moldsolve.reference.pack3d)
+FIRM = 3.0              # times `cap`: largest viscosity on an edge next to melt. 3e8 Pa s under 1 MPa is a shear of 0.003 per second. More than that only spoils the single precision of the preconditioner
 MAX_JUMP = 1e7          # Pa, largest change of the gate pressure in one step, unless the step is already dt0
 LN10 = math.log(10.0)
 
@@ -431,7 +432,7 @@ def join(o: int, g: Grid, st: AB, s: Solid, eta: AF, H: AV3, es: AF, Ks: AV3, p:
             if has(st[q[i]], FULL) and not has(st[q[i]], SOLID):
                 melt = True
         if melt or s.on == 0:
-            h[t] = h[t] * thick[t]
+            h[t] = wp.min(h[t] * thick[t], FIRM * s.cap)
         if not melt:
             h[t] = wp.min(h[t], s.cap)
     Ht[c] = h + Ks[c]
@@ -813,9 +814,9 @@ class Packing:
         self.zero = z(n, F)
         self.conduction = Conduction(fl, w, self.gain, self.rc, self.T, self.zero, PART, cp, fill.crystals)
 
-    def run(self, hold: Callable, *, t_end, T_wall: Any = None, gate=None, dt0=1e-3, dt_max=0.1, growth=1.15, late=3.0, newton=3, tol=1e-4, drop=0.01, maxiter=200, progress=None, stop_when_solid=None, probes=()):
+    def run(self, hold: Callable, *, t_end, T_wall: Any = None, gate=None, dt0=1e-3, dt_max=0.1, growth=1.15, late=3.0, newton=3, tol=1e-4, drop=0.01, most=0.03, maxiter=200, progress=None, stop_when_solid=None, probes=()):
         """hold(t): pressure at the gate in Pa, t seconds after switch-over, or None once it is shut. gate: the cells it acts on (by number), or a function of t for valves. T_wall: as in Filling, but a function of this t.
-        late: once everything is solid, steps may be this many times longer than dt_max. Ends at t_end, or without a glass when everything is solid. probes: masks over the box; what a pressure sensor in a wall normal to z would show there is recorded at every step."""
+        drop, most: a flow solve lowers its first residual by the factor `drop`, and below `most`. late: once everything is solid, steps may be this many times longer than dt_max. Ends at t_end, or without a glass when everything is solid. probes: masks over the box; what a pressure sensor in a wall normal to z would show there is recorded at every step."""
         fill, fl, num, dev, do, glass = self.fill, self.flow, self.num, self.dev, self.do, self.glass
         cav = num.kind == gridmod.CAVITY
         n_cav, vol = int(cav.sum()), fl.vol
@@ -829,14 +830,15 @@ class Packing:
         x = fill.flow.x.numpy().copy()
         x[fill.flow.state.numpy() & HELD > 0, 3] = fill.p_gate
         x[:, 3] = np.where(cav, np.maximum(x[:, 3], 0.0), 0.0)
-        x[:, :3] = 0.0
-        fl.x.assign(x)
+        fl.x.assign(x)                                          # the first viscosity is that of the flow at the end of filling
         state = np.where(cav, PART | FULL, 0).astype(np.uint8)
         fl.state.assign(state)
         dev.run(start_mass, num.n, [fl.state, self.eos, self.solid, fl.x, self.T, self.void, self.slack], [self.m])
         t, step, dt, total_in, status, fed = 0.0, 0, dt0, 0.0, "ok", None
         self.par.assign([dt0, 1.0, 0.0, 0.0])
         do["mark"](), do["viscosity"]()
+        x[:, :3] = 0.0
+        fl.x.assign(x)
         m0 = float(self.parts[1][-1].numpy()[0][0])
         keys = ("t", "p_gate", "p_max", "mass", "mass_error", "solid", "krylov", "residual", "substeps", "eos_mismatch", "T_max", "opening_force", "failed")
         rows, probes, seen = {k: [] for k in keys}, [num.pack(np.asarray(a, bool)) for a in probes], []
@@ -864,7 +866,7 @@ class Packing:
             krylov, failed = 0, 0
             for i in range(newton if step else 10):
                 do["balance"]()
-                its, res = fl.solve(tol=tol, maxiter=maxiter, fresh=step == 0 and i == 0, drop=drop if i < newton - 1 else drop)
+                its, res = fl.solve(tol=tol, maxiter=maxiter, fresh=step == 0 and i == 0, drop=drop, most=most)
                 krylov, failed = krylov + its, failed + (not fl.ok)
                 if not math.isfinite(res):
                     break

@@ -390,7 +390,7 @@ def mould(c: dict, v: shape.Voxels, doc, eos, log=print, device=None):
         remarks.append(f"the mould gives off {y.heat_out / y.heat_in:.3f} times the heat it takes up per cycle: not quite periodic")
     peak = int(seen.mean(1).argmax())
     at = lambda i: {"min": float(seen[i].min()), "mean": float(seen[i].mean()), "max": float(seen[i].max())}
-    info = {"grid": list(m.kind.shape), "film_W_m2K": sorted({x.h for x in m.channels}), "cycles": len(y.drift), "drift_K": y.drift[-1], "heat_per_cycle_J": share * y.heat_in, "heat_out_J": share * y.heat_out,
+    info = {"grid": list(m.kind.shape), "cells": y.cells, "film_W_m2K": sorted({x.h for x in m.channels}), "cycles": len(y.drift), "drift_K": y.drift[-1], "heat_per_cycle_J": share * y.heat_in, "heat_out_J": share * y.heat_out,
             "surface_peak_C": at(peak), "surface_at_ejection_C": at(-1), "steel_at_start_C": [float(np.nanmin(y.T_start) - C0), float(np.nanmax(y.T_start) - C0)]}
     log(f"  {info['heat_per_cycle_J']:.4g} J per cycle; surface: mean {info['surface_peak_C']['mean']:.1f} C and hottest spot {info['surface_peak_C']['max']:.1f} C at its peak, "
         f"{info['surface_at_ejection_C']['mean']:.1f} C and {info['surface_at_ejection_C']['max']:.1f} C at ejection")

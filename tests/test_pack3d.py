@@ -126,3 +126,24 @@ def test_v13_more_packing_less_shrinkage(pack):
         out[name] = float(frozen_strain(PMMA, r.p_freeze, 296.15).mean())
         print(f"{name}: solid after {r.history['t'][-1]:.1f} s, mean linear shrinkage {out[name]:.3%}, steps {len(r.history['t'])}, worst residual {r.history['residual'].max():.0e}")
     assert out["released after 1 s"] < out["60 MPa for 1 s"] < out["30 MPa"] < out["60 MPa"] < 0
+
+
+@pytest.mark.parametrize("skin", [380.0, 385.0])
+def test_cold_skin_at_the_start_of_packing(skin, device):
+    """Skin a little above the temperature at which it sets, where the viscosity at rest is 1e9 to 1e12 Pa s, next to melt of 30 Pa s. Packing took the viscosity at rest in its first step,
+    the single precision of the preconditioner was not enough for that, and the fan rotor with a million cells diverged. At 380 K this plate did so too."""
+    from moldsolve.core.pack import pack
+    from moldsolve.materials import thermal
+    from moldsolve.rheology import viscosity_from_yaml
+    from moldsolve.viscoelastic import solid_from_yaml
+    doc = load_yaml("abs_novodur_p2x")
+    eos, (k, cp) = tait_from_yaml(doc), thermal(doc, tait_from_yaml(doc).b5)
+    cav, n = np.ones((60, 30, 15), bool), 15
+    gate = np.zeros_like(cav)
+    gate[:2, 10:20] = True
+    T = np.broadcast_to(513.0 - (513.0 - skin) * np.exp(-np.minimum(np.arange(n), n - 1 - np.arange(n)) / 0.7), cav.shape)
+    r = pack(cav, gate, cav.astype(float), T, 2e7 * (1 - np.arange(60)[:, None, None] / 60) * np.ones(cav.shape), Spacing(0.33e-3, 0.33e-3, 0.33e-3, (False,) * 6), viscosity_from_yaml(doc, 1e12), eos,
+             lambda t: 4.5e7, T_melt=513.0, T_wall=345.0, k=k, cp=cp, glass=solid_from_yaml(doc), h_wall=3000.0, device=device, t_end=0.02)
+    h = r.history
+    print(f"skin {skin} K: {int(h['krylov'].sum())} iterations in {len(h['t'])} steps, mismatch with the equation of state at most {h['eos_mismatch'].max():.2%}")
+    assert r.status == "ok" and h["failed"].sum() == 0 and h["eos_mismatch"].max() < 0.01 and h["p_max"].max() < 1.1 * 4.5e7

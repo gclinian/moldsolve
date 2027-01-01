@@ -720,9 +720,9 @@ class Flow:
             self.kept[keep] = Z, Q, dev.program(step)
         return self.kept[keep]
 
-    def solve(self, tol=1e-4, maxiter=60, fresh=False, mobility_cycles=2, drop=0.0):
+    def solve(self, tol=1e-4, maxiter=60, fresh=False, mobility_cycles=2, drop=0.0, most=math.inf):
         """Returns (iterations, relative residual). `tol` refers to the residual of momentum and mass together, each relative to what drives it.
-        With `drop` it is enough to lower the first residual by that factor."""
+        With `drop` it is enough to lower the first residual by that factor, if it is then below `most`. `ok` says afterwards whether it came below `most` or, without that, `tol`."""
         do, par, keep = self.do, np.zeros(7 + MANY), KEEP
         do["setup"]()
         if fresh:
@@ -754,8 +754,8 @@ class Flow:
             s = self.part[-1].numpy()[0]
             rr = par[3] * s[0] + par[4] * s[1]
             if round_ == 0:
-                tol = max(tol, drop * math.sqrt(rr)) if math.isfinite(rr) else tol
-            self.ok = not rr > (1.02 * tol) ** 2
+                tol = max(tol, min(drop * math.sqrt(rr), most)) if math.isfinite(rr) else tol
+            self.ok = not rr > (1.02 * (max(tol, most) if math.isfinite(most) else tol)) ** 2
             if not again and not fresh and not rr <= 4 * last:
                 # A few cells at the front that hardly hang on to the rest can be driven off by rounding errors. From zero, with more directions, they are not.
                 again, keep, last, first = True, MANY, math.inf, None

@@ -13,6 +13,8 @@ import numpy as np
 from .grid import Spacing
 
 STEEL, PART, OUTSIDE = 0, 1, -1     # cell kinds; 2, 3, ... are the coolant circuits
+NEAR_PART = NEAR_CHANNEL = 2    # see merge. With 2 the surface of the cavity is less than 0.2 K off in the examples, with 3 less than 0.1 K, and a quarter of the cells more
+BIOT = 0.2                      # largest film coefficient x cell size / conductivity at an outer face
 
 
 class Channel(NamedTuple):
@@ -191,8 +193,149 @@ def build(part, g: Spacing, origin, box, channels=(), *, k, rhocp, h_air=0.0, T_
     return Mould(tuple(edges), kind, core, tuple(channels), np.array(film), k, rhocp, h_air, T_air, tuple(g.sym))
 
 
-def faces(m: Mould, *, k_part=None, rhocp_part=None, h_contact=None):
-    """With part properties: mould closed on the part. Without: the cavity is empty and passes no heat."""
+# ---------------------------------------------------------------- which cells become one
+
+
+class Lines(NamedTuple):
+    """How the cells along the three axes are put together for blocks of one size. Every block is a product of three such groups."""
+
+    of: list                # per axis: group of every cell of the grid
+    first: list             # first cell of the grid in every group
+    parts: list             # first group of the size before in every group
+    width: list             # m
+
+
+def lines(edges) -> list[Lines]:
+    """From the single cells to one block, each time about twice as large: neighbours are paired where both together are not much longer than that. Long cells stay single until the others have caught up."""
+    n = [len(e) - 1 for e in edges]
+    out = [Lines([np.arange(k) for k in n], [np.arange(k) for k in n], [np.arange(k) for k in n], [np.diff(e) for e in edges])]
+    size = min(w.min() for w in out[0].width)
+    while max(len(w) for w in out[-1].width) > 1:
+        size *= 2
+        old, now = out[-1], ([], [], [], [])
+        for ax in range(3):
+            w, parts, i = old.width[ax], [], 0
+            while i < len(w):
+                parts.append(i)
+                i += 2 if i + 1 < len(w) and w[i] + w[i + 1] <= 1.5 * size else 1
+            first = old.first[ax][parts]
+            for a, x in zip(now, (np.repeat(np.arange(len(first)), np.diff(np.append(first, n[ax]))), first, np.array(parts), np.add.reduceat(w, parts))):
+                a.append(x)
+        if any(len(a) < len(b) for a, b in zip(now[1], old.first)):
+            out.append(Lines(*now))
+    return out
+
+
+def _any(a, parts):
+    """Whether any cell of each block is set."""
+    for ax, p in enumerate(parts):
+        if len(p) < a.shape[ax]:
+            a = np.logical_or.reduceat(a, p, axis=ax)
+    return a
+
+
+def _grown(a, layers):
+    for _ in range(layers):
+        for ax in range(3):
+            b, lo, hi = a.copy(), (slice(None),) * ax + (slice(None, -1),), (slice(None),) * ax + (slice(1, None),)
+            b[hi] |= a[lo]
+            b[lo] |= a[hi]
+            a = b
+    return a
+
+
+class Cells(NamedTuple):
+    """The cells after merging."""
+
+    n: int
+    of: np.ndarray          # number of the cell that a cell of the grid went into; -1 in channels
+    at: np.ndarray          # (n, 3) int32, first cell of the grid in it
+    level: np.ndarray       # (n,) uint8: size of it, by number in `lines`
+    lines: list
+
+    def total(self, a):
+        """Sums over what went into each cell."""
+        on = self.of >= 0
+        return np.bincount(self.of[on], np.broadcast_to(a, self.of.shape)[on], self.n)
+
+    def spread(self, a, fill=np.nan):
+        """Array over the grid."""
+        return np.where(self.of >= 0, np.asarray(a)[self.of], fill)
+
+    def smooth(self, a, edges):
+        """`spread` for looking at: linear between the middles of the large cells, where that has steps. Along each axis the mean over a distance as long as the large cell itself."""
+        out, level = self.spread(a), self.spread(self.level, 0)
+        for ax, e in enumerate(edges):
+            f, v, e = np.moveaxis(out, ax, 0), np.moveaxis(level, ax, 0), np.asarray(e)
+            w, n = np.stack([x.width[ax][x.of[ax]] for x in self.lines]), len(e) - 1
+            sums = np.zeros((n + 1, *f.shape[1:]))                      # integral from the first edge; the large cells never reach as far as cavity or channels, which count as 0
+            np.cumsum(np.nan_to_num(f) * np.diff(e)[:, None, None], axis=0, out=sums[1:])
+
+            def upto(y):
+                i = min(max(int(np.searchsorted(e, y)) - 1, 0), n - 1)  # beyond the outer face the last value goes on
+                return sums[i] + before[i] * (y - e[i])
+            before, new = f.copy(), f
+            for i in range(n):
+                for l in np.unique(v[i]):
+                    if w[l, i] > 1.001 * (e[i + 1] - e[i]):
+                        x, on = 0.5 * (e[i] + e[i + 1]), v[i] == l
+                        new[i][on] = ((upto(x + 0.5 * w[l, i]) - upto(x - 0.5 * w[l, i])) / w[l, i])[on]
+        return out
+
+    def first(self, a):
+        return np.asarray(a)[tuple(self.at.T)]
+
+    def width(self, ax):
+        """m, per cell of the grid: size of the cell that it went into."""
+        return self.spread(_widths(self, self.at, self.level, ax), 0.0)
+
+
+def _well_cooled(m, size):
+    """Blocks at the outer faces that are so large that the surface would be much colder than their middle."""
+    out = np.zeros([len(s) for s in size], bool)
+    for side, h in enumerate(m.h_air):
+        ax, end = side // 2, -(side % 2)
+        if h * size[ax][end] > BIOT * m.k:
+            out[(slice(None),) * ax + (end,)] = True
+    return out
+
+
+def merge(m: Mould, near_part=NEAR_PART, near_channel=NEAR_CHANNEL, levels=99) -> Cells:
+    """near_part, near_channel: how many blocks of the next size must lie between a block that becomes one cell and the cavity or a channel. levels=0: nothing is merged."""
+    L, shape = lines(m.edges), m.kind.shape
+    level = np.zeros(shape, np.uint8)
+    hard, ok = (m.kind == PART, m.kind > PART), np.ones(shape, bool)
+    for l in range(1, min(len(L), levels + 1)):
+        hard = [_any(a, L[l].parts) for a in hard]
+        ok = ~_any(~ok, L[l].parts) & ~_grown(hard[0], near_part) & ~_grown(hard[1] | _well_cooled(m, L[l].width), near_channel)
+        if not ok.any():
+            break
+        level[ok[np.ix_(*L[l].of)]] = l
+    used, head = (m.kind == PART) | (m.kind == STEEL), np.ones(shape, bool)
+    for ax in range(3):
+        begins = np.stack([np.isin(np.arange(shape[ax]), x.first[ax]) for x in L])
+        head &= begins[level, np.arange(shape[ax]).reshape([-1 if a == ax else 1 for a in range(3)])]
+    head &= used
+    n = int(head.sum())
+    of = np.full(shape, -1, np.int32)
+    of[head] = np.arange(n, dtype=np.int32)
+    for l in np.unique(level[level > 0]):
+        i = np.nonzero((level == l) & used)
+        of[i] = of[tuple(L[l].first[ax][L[l].of[ax][x]] for ax, x in enumerate(i))]
+    return Cells(n, of, np.argwhere(head).astype(np.int32), level[head], L)
+
+
+def _widths(cells, at, level, ax):
+    out = np.zeros(len(at))
+    for l in np.unique(level):
+        i = level == l
+        out[i] = cells.lines[l].width[ax][cells.lines[l].of[ax][at[i, ax]]]
+    return out
+
+
+def faces(m: Mould, *, k_part=None, rhocp_part=None, h_contact=None, width=None):
+    """With part properties: mould closed on the part. Without: the cavity is empty and passes no heat. width(ax): size of every cell in that direction, if it is not that of the grid
+    because cells were put together."""
     d = [np.diff(e) for e in m.edges]
     closed = k_part is not None
     kind = np.pad(m.kind, 1, constant_values=OUTSIDE)
@@ -205,7 +348,7 @@ def faces(m: Mould, *, k_part=None, rhocp_part=None, h_contact=None):
     pull, c = np.zeros(m.kind.shape), []
     for ax in range(3):
         cut = lambda a, lo, hi: a[tuple(slice(lo, hi) if i == ax else slice(1, -1) for i in range(3))]
-        w = np.pad(d[ax], 1).reshape([-1 if i == ax else 1 for i in range(3)])
+        w = np.pad(d[ax], 1).reshape([-1 if i == ax else 1 for i in range(3)]) if width is None else np.pad(width(ax), 1)
         half = np.where(act, 0.5 * w / kcell, 0.0)
         a, b = (cut(kind, None, -1), cut(kind, 1, None))
         R = cut(half, None, -1) + cut(half, 1, None)
@@ -228,20 +371,6 @@ def faces(m: Mould, *, k_part=None, rhocp_part=None, h_contact=None):
         pull += np.where(active, np.take(q * (hi & ~lo), range(n - 1), ax) + np.take(q * (lo & ~hi), range(1, n), ax), 0.0)
     cap = np.where(active, m.volume * np.where(m.kind == PART, rhocp_part or 0.0, m.rhocp), 0.0)
     return c, active, cap, pull
-
-
-def conductances(m: Mould, **part):
-    """Per cell: conductance to the low neighbours in x, y and z, conductance to fixed temperatures, their pull (W), heat capacity (J/K). For core/mould.py."""
-    c, active, cap, pull = faces(m, **part)
-    low, film = [], np.zeros(m.kind.shape)
-    for ax, C in enumerate(c):
-        act = np.pad(active, [(1, 1) if i == ax else (0, 0) for i in range(3)])
-        n = C.shape[ax]
-        a, b = (np.take(act, range(s, s + n), ax) for s in (0, 1))
-        low.append(np.take(np.where(a & b, C, 0.0), range(n - 1), ax))
-        edge = np.where(a ^ b, C, 0.0)
-        film += np.where(active, np.take(edge, range(n - 1), ax) + np.take(edge, range(1, n), ax), 0.0)
-    return *low, film, pull, cap
 
 
 def time_steps(length, dt0, growth, dt_max):

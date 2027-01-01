@@ -1,7 +1,7 @@
 """Packs a finished run of examples/fan for the web page: data/fan.json and data/fan.bin.gz.
 
-    python examples/fan/make_stl.py && moldsolve run examples/fan/case.yaml
-    cp examples/fan/results/fan.html site/demo/ && python site/make_data.py examples/fan/results/fan.json
+    python examples/fan/make_stl.py && moldsolve run examples/fan/case.yaml && moldsolve run examples/fan/case.yaml --cell 0.3333
+    cp examples/fan/results/fan.html site/demo/ && python site/make_data.py examples/fan/results/fan_cell0.3333.json
 
 Every colour on the page comes from here: the values of the run, interpolated from the cells to the points of a surface mesh of the part."""
 import argparse
@@ -168,7 +168,7 @@ def figures(s, seconds=lambda t, en=True: f"{t:.0f} {'s' if en else '秒'}" if t
     w, m = s["wall_time_s"], s["mould"]
     page = HERE / "demo/fan.html"
     v = {"cells": f"{s['cells']:,}", "pressure": f"{s['injection_pressure_max_MPa']:.0f}", "clamp": f"{s['clamp_force_max_kN']:.0f}", "frozen": f"{s['gate_frozen_s']:.1f}", "solid": f"{s['last_to_solidify'][0]['solid_after_s']:.1f}",
-         "steel": "{:.0f} to {:.0f}".format(*m["steel_at_start_C"]), "mouldcells": f"{np.prod(m['grid']) / 1e6:.1f}", "warp": f"{s['warpage_max_um'] / 1e3:.2f}", "shrink": f"{s['mean_linear_shrinkage_percent']:.2f}",
+         "steel": "{:.0f} to {:.0f}".format(*m["steel_at_start_C"]), "mouldcells": f"{m['cells'] / 1e6:.1f}", "warp": f"{s['warpage_max_um'] / 1e3:.2f}", "shrink": f"{s['mean_linear_shrinkage_percent']:.2f}",
          "fantime": seconds(w["fill"] + w["pack"] + w["warp"]), "fantimezh": seconds(w["fill"] + w["pack"] + w["warp"], False), "mouldtime": seconds(w["mould"]), "mouldtimezh": seconds(w["mould"], False),
          "pagemb": f"{page.stat().st_size / 1e6:.1f}" if page.is_file() else "–"}
     text = (HERE / "index.html").read_text()
