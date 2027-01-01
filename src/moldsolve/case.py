@@ -53,7 +53,8 @@ def named(path, change: dict) -> dict:
         own = yaml.safe_load(Path(path).read_text()).get("name")
     except (OSError, AttributeError, yaml.YAMLError):
         own = None                                                  # load_case says what is wrong
-    tag = "_".join(re.sub(r"_(C|MPa|s|mm|cm3_s)$", "", k.split(".")[-1]) + re.sub(r"[^\w.+-]+", "-", json.dumps(v)).strip("-") for k, v in change.items())
+    which = lambda k: "".join(f"{a}{i}-" for a, i in re.findall(r"(\w+)\[(\d+)\]\.", k))                # gates[1].opens_s and gates[0].opens_s are two things
+    tag = "_".join(which(k) + re.sub(r"_(C|MPa|s|mm|cm3_s)$", "", k.split(".")[-1]) + re.sub(r"[^\w.+-]+", "-", json.dumps(v)).strip("-") for k, v in change.items())
     return change | {"name": f"{own or Path(path).stem}_{tag}"[:100]}
 
 
@@ -711,7 +712,10 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     cells = {"fill_time_s": nan(fr.fill_time), "front_temperature_C": nan(fr.T_front) - C0, "shear_rate_max_1_s": nan(fr.peak_rate), "shear_stress_max_MPa": nan(fr.peak_stress) / 1e6, "weld_line_meeting_angle_deg": angle,
              "wall_thickness_mm": np.where(cavity, results.thickness(cavity, g), np.nan) * 1e3}
     if several := _about_cavities(part, g, v.origin, nan(fr.fill_time)):
-        out["cavities"] = several
+        out["cavities"], full = several, [x["full_s"] for x in several]
+        out["cavities_full_apart_s"] = apart = None if None in full else float(f"{max(full) - min(full):.4g}")
+        if feed and apart and apart > 0.05 * t_fill:
+            remarks.append(f"the first cavity is full {apart:.3g} s before the last, which then gets all the melt: other diameters of the runners can balance them (`moldsolve optimise` with the goal cavities_full_apart_s)")
     out |= {"weld_lines": findings.weld_lines(angle, cells["front_temperature_C"], g, v.origin), "weld_line_cells": int(np.isfinite(angle).sum())}
     if fibres:
         turned = np.asarray(box(F.A.numpy()), float)
@@ -786,7 +790,8 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
             "gate_frozen_s": None if closed is None else t_fill + closed, "solid_at_ejection": 1 - soft, "all_solid_s": last[0]["solid_after_s"] if last else None, "last_to_solidify": last,
             "part_mass_g": 1e3 * share * float(pr.mass[part].sum()), "shot_mass_g": 1e3 * share * float(pr.mass[cavity].sum())}
     if feed and last and last[0]["solid_after_s"] and (out["runners"]["solid_after_s"] or 0) > 1.1 * last[0]["solid_after_s"]:
-        remarks.append(f"the runners are solid after {out['runners']['solid_after_s']:.3g} s, the part after {last[0]['solid_after_s']:.3g} s: thinner runners would allow a shorter cycle, at the price of more pressure")
+        slow = max((x for x in out["channels"] if x["solid_after_s"]), key=lambda x: x["solid_after_s"])
+        remarks.append(f"channel {slow['channel']} of the runners is solid only after {slow['solid_after_s']:.3g} s, the part after {last[0]['solid_after_s']:.3g} s: if it were thinner, the cycle could be shorter, at the price of more pressure")
     cells |= {"solid_after_s": t_fill + pr.t_freeze, "pressure_at_solidification_MPa": pr.p_freeze / 1e6, "temperature_at_ejection_C": np.where(cavity, pr.T, np.nan) - C0,
               "volumetric_shrinkage_percent": np.where(cavity, 100 * (1 - np.where(cavity, pr.mass, 1) * (float(eos.v(0.0, T_room)) if crystals is None else np.asarray(eos.v_partly(0.0, T_room, pr.crystallised))) / g.vol), np.nan)}
     if crystals:

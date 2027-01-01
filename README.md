@@ -15,7 +15,7 @@ Open-source, GPU-accelerated 3-D simulation of injection moulding: **filling →
 ## What it does
 
 - **Filling**: front, pressure, shear heating, air traps, weld lines, clamp force. Several gates, each with its own opening time; switch-over by volume, time or pressure; machine limit.
-- **Runners**: sprue, cold and hot runners and gates as a fast network tied to the 3-D cavity: pressure from the nozzle on, waste, and flow, temperature and freezing at every gate. Several cavities, equal or different.
+- **Runners**: sprue, cold and hot runners and gates as a fast network tied to the 3-D cavity: pressure from the nozzle on, waste, and flow, temperature and freezing at every gate. Several cavities, equal or different; `optimise` balances them.
 - **Packing and cooling**: pressure-dependent volume, gate freeze-off, sink marks and voids, shrinkage.
 - **Semi-crystalline plastics**: crystallisation kinetics (Schneider, Nakamura) with their heat, volume and effect on the viscosity.
 - **Short fibres**: orientation during filling, and with it stiffness, shrinkage and warpage in each direction.

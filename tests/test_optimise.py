@@ -39,6 +39,14 @@ def test_finds_the_best_allowed_point(batch):
     assert min(found) > -1e-9 and max(found) < 2e-3
 
 
+def test_requirement_without_a_value():
+    """Where it is not met, a run may have no value at all for a requirement, e.g. no time of freezing. That counts as not met, and the search goes on."""
+    f, g = lambda q: (q[0] - 0.3) ** 2, lambda q: 0.5 - q[0] if q[0] > 0.4 else np.nan
+    assert search(f, g, 1, 12, 2, 0) - 0.04 < 2e-3
+    x = np.linspace(0, 1, 4)[:, None]
+    assert propose(x, [f(q) for q in x], [(np.full(4, np.nan), 1.0)], 2, np.random.default_rng(0)).shape == (2, 1)              # never met
+
+
 def test_optimise_a_case(tmp_path, capfd):
     """Packing pressure for a shrinkage of at least 0.3 %, as high as possible without less: the answer must lie where the shrinkage is 0.3 %, and a second call calculates nothing again."""
     import os

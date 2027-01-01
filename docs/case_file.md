@@ -58,6 +58,12 @@ runners:
 - `heated_C`: hot runner, full of melt from the start; its plastic is not waste. Valve gates: `opens_s` and `closes_s` at the gates.
 - `wall_C`, `h_wall`: of the cold runners, if they differ from the part.
 
+To balance the cavities of a family mould, let the program search the size of a channel; requirements can be any number inside of `runners`, `gates`, `channels` and `cavities`:
+
+```bash
+moldsolve optimise family.yaml --between "runners.channels[3].diameter_mm=[2,4]" --goal cavities_full_apart_s --require "runners.solid_after_s<=40"
+```
+
 Time counts from when the melt leaves the nozzle, so `fill_time_s` in the results includes the filling of the runners. `fill_time_s` in the case file is for the cavity alone. In the results: `runners`, `gates`, `channels`, and `cavities` if the STL shows several. `NAME_runners.vtu` has the network as lines; in ParaView the filter *Tube* gives them their thickness (`size_mm`). What the network leaves out: [Method](method.md#runners).
 
 ## Cooling

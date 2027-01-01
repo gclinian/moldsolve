@@ -9,8 +9,8 @@ import numpy as np
 from scipy import linalg, optimize, stats
 
 from .query import _round
-from .schema import RESULTS
-from .study import SHOWN, SIGNS, Runs, limit, shared_remarks
+from .schema import unit_of
+from .study import SIGNS, Runs, asked, limit, shared_remarks, units
 
 
 class Surface:
@@ -52,10 +52,18 @@ class Surface:
         return self.mean + self.size * (k @ self.a), self.size * np.sqrt(self.scale * np.maximum(1 - (v**2).sum(0), 1e-12))
 
 
+def _not_met(v, most, ran):
+    """Values of a requirement, with one that is clearly too large in place of nan where the run itself was fine."""
+    known = v[np.isfinite(v)]
+    worst = max([most, *known])
+    return np.where(ran & ~np.isfinite(v), worst + max(float(np.std(known)) if len(known) else 0.0, 0.1 * abs(worst), 1e-12), v)
+
+
 def propose(x, goal, limits, n, rng):
-    """The next n points. goal: to be small, nan where a run gave none. limits: [(values, largest one that is allowed)], nan as before."""
+    """The next n points. goal: to be small, nan where a run gave none. limits: [(values, largest one that is allowed)], nan as before; nan where the goal is known: not met,
+    because the run has no such result, e.g. no time of freezing when it was not frozen at ejection."""
     x, goal, out = np.asarray(x, float), np.asarray(goal, float), []
-    x, goal, limits = x.copy(), goal.copy(), [(np.asarray(v, float).copy(), most) for v, most in limits]
+    x, goal, limits = x.copy(), goal.copy(), [(_not_met(np.asarray(v, float), most, np.isfinite(goal)), most) for v, most in limits]
     for _ in range(n):
         ran = np.isfinite(goal)
         if ran.sum() < 2:
@@ -95,7 +103,7 @@ def optimise(path, between: dict[str, list], goal: str, *, require=(), runs=None
     """Search `between` ({entry: [low, high]}) for the lowest `goal` ("-name": highest) among runs that fill the part and meet `require`. runs: how many at most, by default 10 and 6 more for each entry.
     Runs that are there already are used, so a search that was stopped goes on."""
     limits, sign, name = [limit(r) for r in require], -1.0 if goal.startswith("-") else 1.0, goal.removeprefix("-")
-    if name not in RESULTS:
+    if unit_of(name) is None:
         raise ValueError(f"no result {name!r}; `moldsolve schema --results` lists them")
     if not between or any(not isinstance(v, list) or len(v) != 2 or not all(isinstance(q, (int, float)) for q in v) or not v[0] < v[1] for v in between.values()):
         raise ValueError("write the range of each entry as entry=[low, high], e.g. melt_C=[210, 240]")
@@ -103,7 +111,8 @@ def optimise(path, between: dict[str, list], goal: str, *, require=(), runs=None
     runs, rng = runs or 10 + 6 * len(keys), np.random.default_rng(1)
     want = lambda u: {k: float(f"{v:.4g}") for k, v in zip(keys, lo + u * (hi - lo))}
     R = Runs(path, change=change, device=device, jobs=jobs, threads=threads, output=output, log=log, total=runs)
-    R.plan([{k: float(f"{v:.4g}") for k, v in zip(keys, x)} for x in (lo, hi)])            # both ends must be possible before anything runs
+    ends = R.plan([{k: float(f"{v:.4g}") for k, v in zip(keys, x)} for x in (lo, hi)])            # both ends must be possible before anything runs
+    asked(ends[0]["given"], [name, *(k for k, _, _ in limits)])
     target = R.place / f"{R.name}_optimum.json"
     rows, points, began = [], [], time.time()
 
@@ -139,7 +148,10 @@ def optimise(path, between: dict[str, list], goal: str, *, require=(), runs=None
                     m = s(q)[0]
                     near = line[m <= m.min() + 0.1 * spread]
                     out["around_the_best"][k] = {"nearly_as_good_from": float(f"{lo[i] + near.min() * (hi[i] - lo[i]):.4g}"), "to": float(f"{lo[i] + near.max() * (hi[i] - lo[i]):.4g}"), f"moves_{name}_by": _round(float(np.ptp(m)), 3)}
-        return out | {"rows": shown, "units": {k: RESULTS[k][0] for k in SHOWN if RESULTS[k][0]}, **({"notes": notes} if notes else {}), "written": str(target)}
+        for k in dict.fromkeys(k for k, _, _ in limits):
+            if none := sum(r.get("status") == "ok" and k in r and r[k] is None for r in rows):
+                notes.append(f"{k} is null in {none} of {len(rows)} runs, which counts as not met" + (": not solid at ejection. A later eject_s shows when" if k.endswith(("frozen_s", "solid_s", "solid_after_s")) else ""))
+        return out | {"rows": shown, "units": units(shown), **({"notes": notes} if notes else {}), "written": str(target)}
 
     while len(rows) < runs:
         n = min(R.jobs, runs - len(rows))

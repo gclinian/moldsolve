@@ -221,9 +221,9 @@ def answer(a, log) -> dict | str:
             return overview(a.material)
         return {"materials": [overview(f.stem) for f in sorted(DATA.glob("*.yaml"))], "directory": str(DATA), "own_material": "copy a complete file from this directory and replace its values by those of a data sheet; docs/case_file.md says which are needed"}
     from .report import FIELDS, NODAL
-    from .schema import RESULTS, json_schema
+    from .schema import INSIDE, RESULTS, json_schema
     if a.results:
-        return {"results": {k: {"unit": u, "meaning": t} for k, (u, t) in RESULTS.items()}, "fields": {k: {"unit": u, "meaning": t} for k, (_, u, t) in {**FIELDS, **NODAL}.items()}}
+        return {"results": {k: {"unit": u, "meaning": t} | ({"inside": INSIDE[k]} if k in INSIDE else {}) for k, (u, t) in RESULTS.items()}, "fields": {k: {"unit": u, "meaning": t} for k, (_, u, t) in {**FIELDS, **NODAL}.items()}}
     return json_schema()
 
 

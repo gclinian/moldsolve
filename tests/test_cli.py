@@ -277,6 +277,14 @@ def test_effects_go_from_the_lowest_to_the_highest_value():
     assert _entry({"gates": [{}, {"opens_s": 0.4}], "wall_C": 45}, "gates[1].opens_s") == 0.4 and _entry({"wall_C": 45}, "cooling.open_s") is None
 
 
+def test_names_of_changed_runs(part):
+    """The same entry of two gates gives two names, so that one run does not overwrite the other."""
+    from moldsolve.case import named
+    assert named(part / "plate.yaml", {"melt_C": 235})["name"] == "plate_melt235"
+    a, b = (named(part / "plate.yaml", {f"gates[{i}].opens_s": 0.4})["name"] for i in (0, 1))
+    assert (a, b) == ("plate_gates0-opens0.4", "plate_gates1-opens0.4")
+
+
 def test_every_study_keeps_its_own_file(tmp_path):
     from moldsolve.study import _free
     first, second = {"vary": {"h_wall": [1, 2]}, "change": {}}, {"vary": {"h_wall": [1, 3]}, "change": {}}

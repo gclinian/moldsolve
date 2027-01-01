@@ -292,7 +292,35 @@ def test_one_cavity_for_two(mould, one):
     assert b["runners"]["mass_g"] == pytest.approx(a["runners"]["mass_g"], rel=1e-3) and b["runners"]["share_of_the_shot"] == pytest.approx(a["runners"]["share_of_the_shot"], rel=1e-3)
     (x, y), (g, h) = b["cavities"], b["gates"]
     assert x["full_s"] == pytest.approx(y["full_s"], rel=1e-3) and x["mass_g"] == pytest.approx(y["mass_g"], rel=1e-3) and "cavities" not in a
+    assert b["cavities_full_apart_s"] <= 1e-3 * b["fill_time_s"] and "cavities_full_apart_s" not in a
+    for k in ("runners", "gates", "channels", "cavities"):                         # every number in them can be a goal, and has a unit
+        (x, *_) = [b[k]] if k == "runners" else b[k]
+        assert set(schema.INSIDE[k]) == {n for n, v in x.items() if isinstance(v, (int, float)) or v is None} - {"channel", "cavities"}, k
     assert g["share_of_the_plastic"] == pytest.approx(0.5, abs=1e-3) and h["pressure_MPa"] == pytest.approx(g["pressure_MPa"], rel=0.02)
+
+
+def test_balance(mould, capfd):
+    """Two equal cavities, each at a channel of its own: they are full at the same time when both channels are equally wide, and the search must find that."""
+    _, case, write = mould
+    sprue, arm = case["runners"]["channels"][0], lambda s, w: {"path_mm": [[0, 0, 1], [4 * s, 0, 1]], "width_mm": w, "height_mm": 1.5}
+    path = write("pair", stl="two.stl", gate=None, gates=[{"box": [[4, -2, 0], [5, 2, 2]]}, {"box": [[-5, -2, 0], [-4, 2, 2]]}], runners={"nozzle_mm": [0, 0, 21], "channels": [sprue, arm(1, 5), arm(-1, 3)]})
+    small = ["--jobs", "2", "--threads", "2", "--device", "cpu", "--json"]
+    assert main(["optimise", str(path), "--between", "runners.channels[1].width_mm=[2, 5]", "--goal", "cavities_full_apart_s", "--require", "channels[1].pressure_drop_MPa<=50", "--runs", "9", *small]) == 0
+    said = json.loads(capfd.readouterr().out)
+    best = said["best"]
+    # between 2.8 and 3.2 mm the cavities are full within the same time step
+    widths = {r["change"]["runners.channels[1].width_mm"]: r["cavities_full_apart_s"] for r in said["rows"]}
+    assert best["change"]["runners.channels[1].width_mm"] == pytest.approx(3, abs=0.25) and best["cavities_full_apart_s"] < 0.1 * max(widths.values())
+    assert said["units"]["runners.mass_g"] == "g" and said["units"]["channels[1].pressure_drop_MPa"] == "MPa" and best["runners.mass_g"] > 0
+    far = max(said["rows"], key=lambda r: r["cavities_full_apart_s"])
+    assert any("optimise" in x for x in far["remarks"]) and not any("optimise" in x for x in best["remarks"] + said["remarks_on_all"])
+    assert main(["compare", best["result"], far["result"], "--json"]) == 0
+    got = json.loads(capfd.readouterr().out)["results"]
+    (a, b), drop = (r["change"]["runners.channels[1].width_mm"] for r in (best, far)), got["channels[1].pressure_drop_MPa"]
+    assert got["cavities_full_apart_s"]["change"] == pytest.approx(far["cavities_full_apart_s"] - best["cavities_full_apart_s"], rel=0.01) and drop["unit"] == "MPa"
+    assert (drop["change"] > 0) == (b < a) and abs(drop["change_percent"]) > 20 and "cavities[0].full_s" in got                       # the narrower one takes more pressure
+    for goal, word in (("gates[2].frozen_s", "has 2 gates"), ("channels.solid_after_s", "no result"), ("runners.mass", "no result")):                 # before anything runs
+        assert main(["study", str(path), "--vary", "melt_C=[230]", "--best", goal, *small]) == 2 and word in capfd.readouterr().out
 
 
 def test_what_a_plane_of_symmetry_hides(mould):

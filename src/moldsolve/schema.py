@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import re
 
 REQUIRED = object()
 
@@ -140,8 +141,9 @@ RESULTS = {             # name in the summary: (unit, meaning)
     "fill_time_s": ("s", "until the cavity was full, counted from the start of injection, runners included"),
     "runners": ("", "with runners: volume and mass of the cold ones in the whole mould and their share of the shot (waste unless ground up), when they are solid (null: not at ejection), and how the pressure at the nozzle is used up with 95 % of the cavity filled"),
     "gates": ("", "with runners, for every gate in the order of the case: when the melt arrived, its share of the plastic that entered during filling, pressure and temperature there with 95 % of the cavity filled, and when the way from the nozzle to the part froze (null: it had not at ejection)"),
-    "channels": ("", "with runners, for every channel in the order of the case: pressure drop with 95 % of the cavity filled, highest shear rate, and how much the melt in it got hotter (+) or colder on its way"),
+    "channels": ("", "with runners, for every channel in the order of the case: pressure drop with 95 % of the cavity filled, highest shear rate, how much the melt in it got hotter (+) or colder on its way, and when it was solid (null: not at ejection, or it is heated)"),
     "cavities": ("", "if the STL shows several separate cavities: for each, where it lies, when it was full, and its mass. They should be full at the same time and weigh the same, if they are equal"),
+    "cavities_full_apart_s": ("s", "if the STL shows several separate cavities: time between the first and the last that was full, 0 in a balanced mould; null if one of them stays short"),
     "switch_over_s": ("s", "when filling passed to packing; null: when the cavity was full"),
     "pressure_at_95pct_filled_MPa": ("MPa", "at the gate, or with runners at the nozzle"),
     "injection_pressure_max_MPa": ("MPa", "highest pressure during filling, at the gate or, with `runners`, at the nozzle. Without `runners`, those of nozzle, sprue and runner come on top, unless they are part of the STL"),
@@ -176,6 +178,21 @@ RESULTS = {             # name in the summary: (unit, meaning)
     "history": ("", "over time; better ask with `moldsolve query RESULT.json --history`"),
     "files": ("", "what the run wrote"),
 }
+
+INSIDE = {              # numbers inside of these results, with their units. They can be goals and requirements like the others: runners.mass_g, and for the lists gates[1].frozen_s
+    "runners": {"volume_cm3": "cm3", "mass_g": "g", "share_of_the_shot": "", "solid_after_s": "s", "nozzle_MPa": "MPa", "melt_left_at_ejection": ""},
+    "gates": {"reached_s": "s", "share_of_the_plastic": "", "pressure_MPa": "MPa", "temperature_C": "C", "frozen_s": "s"},
+    "channels": {"pressure_drop_MPa": "MPa", "shear_rate_max_1_s": "1/s", "melt_gets_hotter_by_C": "C", "solid_after_s": "s"},
+    "cavities": {"full_s": "s", "mass_g": "g"},
+}
+
+
+def unit_of(name: str) -> str | None:
+    """Unit of a result, also of one inside of another; None if there is no such result."""
+    if name in RESULTS:
+        return RESULTS[name][0]
+    m = re.fullmatch(r"(\w+)(\[\d+\])?\.(\w+)", name)
+    return INSIDE.get(m[1], {}).get(m[3]) if m and (m[2] is None) == (m[1] == "runners") else None
 
 
 def json_schema() -> dict:

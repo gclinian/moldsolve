@@ -14,10 +14,10 @@ from pathlib import Path
 
 from .case import fingerprint, load_case, named
 from .query import _round
-from .schema import RESULTS, CaseError
+from .schema import CaseError, unit_of
 
 SHOWN = ("status", "fill_time_s", "injection_pressure_max_MPa", "clamp_force_max_kN", "hottest_C", "gate_frozen_s", "all_solid_s", "solid_at_ejection", "part_mass_g", "missing_depth_max_um", "mean_linear_shrinkage_percent", "warpage_max_um", "warpage_rms_um",
-         "residual_stress_mises_max_MPa")
+         "residual_stress_mises_max_MPa", "cavities_full_apart_s", "runners.mass_g", "runners.share_of_the_shot", "runners.solid_after_s")
 SIGNS = {"<=": lambda a, b: a <= b, ">=": lambda a, b: a >= b, "<": lambda a, b: a < b, ">": lambda a, b: a > b}
 
 
@@ -33,12 +33,27 @@ def limit(text):
         name, found, value = text.partition(sign)
         if found:
             try:
-                if name.strip() in RESULTS:
+                if unit_of(name.strip()) is not None:
                     return name.strip(), sign, float(value)
             except ValueError:
                 pass
             break
     raise ValueError(f"{text!r}: write a requirement as result<=value with a name from `moldsolve schema --results`, e.g. injection_pressure_max_MPa<=80")
+
+
+def units(rows) -> dict:
+    return {k: u for k in dict.fromkeys(k for r in rows for k in r) if (u := unit_of(k))}
+
+
+def asked(given, names):
+    """Raises ValueError if this case cannot have one of these results, before anything runs."""
+    for name in names:
+        if m := re.match(r"(runners|gates|channels)(?:\[(\d+)\])?\.", name):
+            if not given.get("runners"):
+                raise ValueError(f"{name}: only a case with `runners` has this result")
+            have = len(given["runners"]["channels"] if m[1] == "channels" else given.get("gates") or [given["gate"]])
+            if m[2] and int(m[2]) >= have:
+                raise ValueError(f"{name}: the case has {have} {m[1]}, and they count from 0")
 
 
 class Runs:
@@ -124,7 +139,7 @@ class Runs:
         s, row = p.get("summary"), {"change": p["change"], "result": str(p["file"])}
         if s is None:
             return row | ({"error": p["error"]} if "error" in p else {"state": "not done"})
-        return row | _round({k: s[k] for k in dict.fromkeys([*SHOWN, *more]) if k in s}) | {"remarks": s.get("remarks", [])}
+        return row | _round({k: v for k in dict.fromkeys([*SHOWN, *more]) if (v := _entry(s, k, s)) is not s}) | {"remarks": s.get("remarks", [])}
 
 
 def shared_remarks(rows):
@@ -139,12 +154,13 @@ def study(path, vary: dict[str, list], *, full=False, change=None, best=None, re
     change: for all runs. best: a result to be as small as possible ("-name": as large as possible) among the runs that fill and meet `require`, e.g. ["injection_pressure_max_MPa<=80"]."""
     limits = [limit(x) for x in require]
     goal = best.removeprefix("-") if best else None
-    if goal and goal not in RESULTS:
+    if goal and unit_of(goal) is None:
         raise ValueError(f"no result {goal!r}; `moldsolve schema --results` lists them")
     if not vary or any(not isinstance(v, list) or not v for v in vary.values()):
         raise ValueError("a study needs at least one entry with a list of values, e.g. melt_C=[220, 230, 240]")
     R = Runs(path, change=change, device=device, jobs=jobs, threads=threads, output=output, log=log)
     plan = R.plan(variants(vary, full))
+    asked(plan[0]["given"], [*([goal] if goal else []), *(x[0] for x in limits)])
     R.at_most(len(plan))
     began = time.time()
     target = _free(R.place, f"{R.name}_study_{'_'.join(re.sub(r'[^A-Za-z0-9_]+', '-', k).strip('-') for k in vary)}"[:100], {"vary": vary, "change": change or {}})
@@ -152,7 +168,7 @@ def study(path, vary: dict[str, list], *, full=False, change=None, best=None, re
     def answer():
         rows = [R.row(p, [*([goal] if goal else []), *(x[0] for x in limits)]) for p in plan]
         common, rows = shared_remarks(rows)
-        out = {"case": str(path), "vary": vary, "change": change or {}, "remarks_on_all": common, "runs": len(rows), "units": {k: RESULTS[k][0] for k in SHOWN if RESULTS[k][0]}, "rows": rows}
+        out = {"case": str(path), "vary": vary, "change": change or {}, "remarks_on_all": common, "runs": len(rows), "units": units(rows), "rows": rows}
         if not full and plan[0].get("summary"):
             out["effect"] = _effects(rows, {k: _entry(plan[0]["given"], k) for k in vary})
         if goal:
@@ -168,13 +184,13 @@ def study(path, vary: dict[str, list], *, full=False, change=None, best=None, re
     return answer()
 
 
-def _entry(given, where):
-    """The value of an entry like gates[1].opens_s in a case, None if it is not there."""
+def _entry(given, where, other=None):
+    """The value at a place like gates[1].opens_s in a case or in the results, `other` if there is none."""
     for k in where.replace("[", ".").replace("]", "").split("."):
         try:
             given = given[int(k) if k.isdigit() else k]
         except (KeyError, IndexError, TypeError):
-            return None
+            return other
     return given
 
 

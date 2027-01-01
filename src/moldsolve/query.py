@@ -11,7 +11,7 @@ from scipy.spatial import cKDTree
 
 from .grid import Spacing
 from .report import FIELDS, MANY, NODAL, _curves
-from .schema import RESULTS
+from .schema import INSIDE, RESULTS, unit_of
 
 HISTORY = {"pressure": ("gate_pressure_MPa", "pressure at the gate; in packing the one that the machine holds there"), "clamp": ("clamp_force_kN", "force that opens the mould, whole part"), "filled": ("filled_percent", "share of the cavity that the melt has reached"), "solid": ("solid_percent", "share of the plastic in the cavity"),
            "flow": ("flow_cm3_s", "into the whole part"), "mass": ("mass_g", "plastic in the cavity, whole part"), "hottest": ("hottest_C", "hottest plastic in the cavity")}
@@ -210,7 +210,7 @@ def compare(*paths) -> dict:
     row = lambda rows, k: [r.get(k) for r in rows]
     inputs = {k: row(cases, k) for k in dict.fromkeys(k for c in cases for k in c) if k != "name" and any(c.get(k) != cases[0].get(k) for c in cases)}
     numbers = [_flat({k: v for k, v in r.items() if k not in ("case", "history", "remarks", "name", "fingerprint", "device", "wall_time_s", "air_traps", "grid", "modelled_fraction", "voxel_volume_ratio")} | {"air_trap_count": r.get("air_trap_count", len(r["air_traps"]))}) for r in runs]
-    numbers = [{k: v for k, v in r.items() if not isinstance(v, list)} for r in numbers]
+    numbers = [{k: v for k, v in r.items() if not isinstance(v, list)} | {f"{k}[{i}].{n}": x.get(n) for k, inside in INSIDE.items() if isinstance(r.get(k), list) for i, x in enumerate(r[k]) for n in inside} for r in numbers]
     out, same = {}, []
     for k in dict.fromkeys(k for r in numbers for k in r):
         v = row(numbers, k)
@@ -218,7 +218,7 @@ def compare(*paths) -> dict:
             same.append(k)
             continue
         out[k] = {"values": _round(v)}
-        unit = RESULTS.get(k.split(".")[0], ("",))[0]
+        unit = unit_of(k) or RESULTS.get(k.split(".")[0], ("",))[0]
         if unit:
             out[k]["unit"] = unit
         if isinstance(v[0], (int, float)):                          # one number with two runs, else one per run after the first
