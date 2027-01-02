@@ -37,6 +37,8 @@ def main():
     ap.add_argument("--dt-max", type=float, default=0.1)
     ap.add_argument("--h-wall", type=float, default=H_WALL)
     ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
+    ap.add_argument("--held", action="store_true", help="the mould holds the plate in its plane until ejection")
+    ap.add_argument("--friction", type=float, help="coefficient between plate and mould, by default that of the material file")
     ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
     c = STANDARD | ({} if a.value is None else {a.vary: a.value})
@@ -53,18 +55,18 @@ def main():
     give = a.mould / THICKNESS
     probes = [cavity & (np.abs(x - s) < 0.51 * g.dx)[:, None, None] & (np.arange(a.nz) == a.nz - 1) for s in (0.014, 0.150, 0.286)]
     t_fill = LENGTH / (6.818e-3 * c["velocity_mm_s"])
-    r, t_fill, info = cycle(m, cavity, gate, g, flow=flow, T_melt=T_melt, T_wall=T_wall, h_wall=a.h_wall, hold=hold, t_eject=t_fill + HOLD + COOL, give=give, probes=probes, dt_max=a.dt_max, solver=a.solver, device=a.device, log=lambda *s: print(*s, flush=True))
+    r, t_fill, info = cycle(m, cavity, gate, g, flow=flow, T_melt=T_melt, T_wall=T_wall, h_wall=a.h_wall, hold=hold, t_eject=t_fill + HOLD + COOL, give=give, probes=probes, dt_max=a.dt_max, solver=a.solver, device=a.device, held=a.held, friction=a.friction, log=lambda *s: print(*s, flush=True))
     w = free(m, r, cavity, g, T_ROOM, give)
     n, u = w.nodes, w.displacement
     spot = (np.abs(n[:, 0] - g.dx - 0.150) < 0.0251) & (n[:, 1] < 0.0251) & (n[:, 2] > THICKNESS / 2 - 1e-9)      # the outer face, where the grid is engraved
     s = {k: float(-100 * np.polyfit(n[spot, i], u[spot, i], 1)[0]) for i, k in enumerate(("length", "width"))}
     lit = [q for q in csv.DictReader(line for line in (ROOT / "data/literature/jansen1998_ps_shrinkage.csv").read_text().splitlines() if not line.startswith("#")) if q["varied"] == a.vary and float(q["value"]) == c[a.vary]]
     seen = {k: float(lit[0][f"{k}_percent"]) for k in s} if lit else None
-    out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), **info, "condition": c, "varied": a.vary, "gate_mm": a.gate, "mould_m_per_Pa": a.mould,
+    out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), **info, "condition": c, "varied": a.vary, "gate_mm": a.gate, "mould_m_per_Pa": a.mould, "held": a.held, "friction": m.friction if a.friction is None else a.friction,
            "h_wall": a.h_wall, "dx_mm": a.dx, "nz": a.nz, "dt_max": a.dt_max, "shrinkage_percent": s, "measured_percent": seen, "time_s": t_fill + r.history["t"], "pressure_MPa": {n: r.probes[:, i] / 1e6 for i, n in enumerate(("P1", "P2", "P3"))}}
     half = r.p_freeze[int(np.abs(x - 0.150).argmin()), 0] / 1e6
     out["pressure_when_solidified_MPa"] = {"layers": half, "mean": float(half.mean())}
-    tag = f"{a.vary}{c[a.vary]:g}_gate{a.gate:g}_mould{a.mould:g}_dx{a.dx:g}_nz{a.nz}" + (f"_dt{a.dt_max:g}" if a.dt_max != 0.1 else "") + (f"_h{a.h_wall:g}" if a.h_wall != H_WALL else "") + ("_jax" if a.solver == "jax" else "")
+    tag = f"{a.vary}{c[a.vary]:g}_gate{a.gate:g}_mould{a.mould:g}_dx{a.dx:g}_nz{a.nz}" + (f"_dt{a.dt_max:g}" if a.dt_max != 0.1 else "") + (f"_h{a.h_wall:g}" if a.h_wall != H_WALL else "") + ("_held" if a.held else "") + ("" if a.friction is None else f"_friction{a.friction:g}") + ("_jax" if a.solver == "jax" else "")
     write_json(HERE / f"results_{tag}.json", out)
     print(json.dumps({k: v for k, v in out.items() if k not in ("provenance", "time_s", "pressure_MPa", "pressure_when_solidified_MPa")}, default=float))
     print("RESULT", tag, "calculated", s, "measured", seen, "mean pressure when solidified", round(out["pressure_when_solidified_MPa"]["mean"], 2))

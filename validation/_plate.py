@@ -8,7 +8,7 @@ import numpy as np
 from moldsolve.materials import load_yaml, value
 from moldsolve.results import PackResult
 from moldsolve.pvt import tait_from_yaml
-from moldsolve.shape import across_wall
+from moldsolve.shape import across_wall, columns
 from moldsolve.viscoelastic import glass_from_yaml
 
 
@@ -21,11 +21,13 @@ class Polymer:
         if beta is not None:
             v[6] = beta * 1e-9 * (v[5] + T_melt - v[3]) / v[4]              # d ln(eta0)/dp = c1 s / (c2 + T - T0)
         self.eos, self.glass = tait_from_yaml(doc), glass_from_yaml(doc)
+        self.friction = value(doc, "friction_steel")
         self.cross, self.k, self.cp_melt, self.cp_glass = v, *(value(doc, n) for n in ("k", "cp_melt", "cp_glass"))
 
 
-def cycle(m: Polymer, cavity, gate, g, *, flow, T_melt, T_wall, h_wall, hold, t_eject, give=0.0, probes=(), dt_max=0.1, eta_max=1e8, solver="warp", device=None, log=None):
-    """flow: m^3/s into the modelled part. hold(t_fill, p_end)(t): gate pressure t seconds after the end of filling. Returns the state at ejection, the time that filling took, and a summary."""
+def cycle(m: Polymer, cavity, gate, g, *, flow, T_melt, T_wall, h_wall, hold, t_eject, give=0.0, probes=(), dt_max=0.1, eta_max=1e8, solver="warp", device=None, log=None, held=False, friction=None):
+    """flow: m^3/s into the modelled part. hold(t_fill, p_end)(t): gate pressure t seconds after the end of filling. friction: coefficient between plate and mould, by default that of the material file. held: the mould holds the plate in its plane until ejection, as in all versions up to 0.2.0.
+    Returns the state at ejection, the time that filling took, and a summary."""
     show = lambda *names: None if log is None else (lambda step, d: log(step, *(f"{q} {d[q]:.4g}" for q in names)))
     rhocp, t0, more = m.cp_melt / float(m.eos.v(2e7, T_melt)), time.time(), {}
     if solver == "warp":
@@ -39,7 +41,7 @@ def cycle(m: Polymer, cavity, gate, g, *, flow, T_melt, T_wall, h_wall, hold, t_
         name = F.dev.name
         fr = F.run(flow, stop_fraction=0.999, progress=show("fraction", "p_gate", "krylov"))
         t1, t_fill, p_end = time.time(), float(fr.history["t"][-1]), F.p_gate
-        P = Packing(F, m.eos, lambda T: np.where(T > m.eos.b5, m.cp_melt, m.cp_glass), glass=m.glass, thin=across_wall(cavity, g), give=give, cap_solid=eta_max)
+        P = Packing(F, m.eos, lambda T: np.where(T > m.eos.b5, m.cp_melt, m.cp_glass), glass=m.glass, thin=across_wall(cavity, g), loose=None if held else columns(cavity, g, gate), friction=m.friction if friction is None else friction, give=give, cap_solid=eta_max)
         r = P.run(hold(t_fill, p_end), t_end=t_eject - t_fill, dt_max=dt_max, probes=probes, progress=show("t", "p_gate", "p_max", "solid", "krylov", "T_max"))
         more = {"failed_solves": [int(x.history["failed"].sum()) for x in (fr, r)], "krylov_per_step": [float(x.history["krylov"].mean()) for x in (fr, r)]}
     else:

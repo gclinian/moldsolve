@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from moldsolve.grid import Spacing
-from moldsolve.shape import across_wall, box, cells_across, read_stl, revolve, volume, voxelise, winding, write_stl
+from moldsolve.shape import across_wall, box, cells_across, columns, holds, read_stl, revolve, volume, voxelise, winding, write_stl
 
 
 def turn(t, degrees, axis=2):
@@ -159,6 +159,8 @@ def test_complete_run(case):
     print(f"length {length:.3f} %, summary {out['mean_linear_shrinkage_percent']:.3f} %, volume {volumetric:.3f} %, thickness {-100 * np.polyfit(x[:, 2], u[:, 2], 1)[0]:.3f} %")
     assert abs(length - out["mean_linear_shrinkage_percent"]) < 0.05 and 0.1 < length < 0.8
     assert out["part_mass_g"] == pytest.approx(22 * 8 * 2e-3 / 0.955, rel=0.02)
+    inside = out["contraction_in_mould_percent"]
+    assert 0 < inside["x"] < length and 0 < inside["y"] and inside["z"] == 0
     run(path, warp=False, log=lambda *a: None)                              # in two parts: the same numbers
     again = finish(path, log=lambda *a: None)
     assert all(again[n] == pytest.approx(out[n], rel=1e-6) for n in ("mean_linear_shrinkage_percent", "warpage_max_um", "residual_stress_mises_max_MPa"))
@@ -298,3 +300,36 @@ def test_directions_in_rods_and_blocks():
     assert (rod[0, 0] == 0.5).all() and (rod[2, 2] == 0.5).all() and not rod[1].any() and np.allclose(block, np.eye(3)[..., None, None, None] / 3)
     rod = across_wall(np.ones((3, 1, 4), bool), Spacing(1.0, 1.0, 1.0, (True, False, True, True, True, False)))          # endless along y, a quarter of the section
     assert (rod[0, 0] == 0.5).all() and (rod[2, 2] == 0.5).all()
+
+
+def test_walls_that_can_contract_in_the_mould():
+    """Where steel, a gate or another wall holds a wall, and where its ends are free."""
+    def look(part, h=(1e-3, 1e-3, 1e-3), sym=(False,) * 6, gate=None):
+        g = Spacing(*h, sym)
+        c = columns(part, g, gate)
+        assert len(c.start) == len(c.normal) + 1 and c.start[-1] == len(c.cells) == len(set(c.cells)) and len(c.row) == c.row_start[-1] == sum(((c.free >> a) & 1).sum() for a in range(3))
+        return holds(part, g), c
+    empty = lambda *n: np.zeros(n, bool)
+    plate = empty(30, 14, 6)
+    plate[2:28, :12, 1:5] = True
+    gate = empty(*plate.shape)
+    gate[2, :4] = True
+    held, c = look(plate, (1e-3, 1e-3, 2.5e-4), (False, False, True, False, False, False), gate & plate)
+    assert not held.any() and len(c.normal) == 26 * 12 and (c.free == 3).all() and (c.faces == 2).all() and c.anchor.sum() == 4
+    assert sorted(c.row_ends[c.row_axis == 0]) == [3] * 12 and sorted(c.row_ends[c.row_axis == 1]) == [2] * 26         # the plane of symmetry does not move
+    assert (np.diff(c.row[c.row_start[0]:c.row_start[1]]) > 0).all()
+    tub = empty(32, 32, 24)
+    tub[2:30, 2:30, 2:22] = True
+    tub[5:27, 5:27, 5:] = False
+    held, c = look(tub)
+    assert held.tolist() == [[True, True, False]] and (c.free == 4).all() and (c.row_ends == 2).all()                       # round its core only the height is free, from the floor to the rim
+    angle = empty(32, 12, 24)
+    angle[2:30, 2:10, 2:5] = angle[2:5, 2:10, 2:22] = True
+    held, c = look(angle)
+    assert not held.any() and set(c.row_ends[c.row_axis == 0]) == set(c.row_ends[c.row_axis == 2]) == {2} and set(c.row_ends[c.row_axis == 1]) == {3}                      # each leg is a hook for the other
+    with_hole = plate.copy()
+    with_hole[12:18, 4:8] = False
+    assert look(with_hole)[0].tolist() == [[True, True, False]]
+    block = empty(20, 20, 20)
+    block[4:16, 4:16, 4:16] = True
+    assert len(look(block)[1].normal) == 0 and len(look(empty(5, 5, 5))[1].cells) == 0

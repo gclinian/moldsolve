@@ -97,7 +97,7 @@ eject_s: 25                                 # from the start of injection
 
 ## What the results are worth
 
-Compared with four published experiments on plates: cavity pressure within 1 to 5 MPa rms at peaks of 40 to 60 MPa; shrinkage within 0.12 to 0.16 percentage points rms; residual stress has the right shape but is 1.4 to 2.4 times too high. **Warpage of a real part has never been compared with a measurement**: use it to rank variants, not as a tolerance. Say this when you report such numbers.
+Compared with four published experiments on plates: cavity pressure within 1 to 5 MPa rms at peaks of 40 to 60 MPa; shrinkage within 0.05 to 0.06 percentage points rms; residual stress has the right shape but is 1.3 to 2.4 times too high. **Warpage of a real part has never been compared with a measurement**: use it to rank variants, not as a tolerance. Say this when you report such numbers.
 
 With fibres, shrinkage and warpage were not compared with any measurement. The same is true of metal inserts. Not modelled: back pressure of trapped air, jetting, deformation of cores.
 

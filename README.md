@@ -37,9 +37,9 @@ Not yet. It covers the steps above for parts of plastic, also with short fibres 
 | Exact solutions and independent calculations | flow, filling, packing, heat, crystallisation, relaxation, bending: see `tests/` |
 | Cavity pressure, polystyrene plate and ABS strip | 1 to 3 MPa rms at peaks of 43 to 47 MPa. Two inputs (plate) and three (strip) are not used as the paper prints them |
 | Cavity pressure, polyethylene plate with crystallisation | 4 to 5 MPa rms at peaks of 57 and 59 MPa |
-| Shrinkage, polystyrene plate, 11 conditions | error 0.12 (along the flow) and 0.16 (across) percentage points rms, measured 0.27 to 0.68 %. It falls with the packing pressure as it should, but only 50 to 60 % as much as measured |
+| Shrinkage, polystyrene plate, 11 conditions | error 0.05 (along the flow) and 0.06 (across) percentage points rms, measured 0.27 to 0.68 % with an error of up to 0.05. It falls with the packing pressure as much as measured |
 | Orientation of glass fibres, disk | 0.09 to 0.15 rms along the flow, where two measured disks differ by 0.05 to 0.11. Parameters from a rheometer |
-| Residual stress | right shape, but too large: the peak is 1.4 to 1.5 times (ABS) and 2.4 times (polystyrene) the measured one, the tension in the core about 3 times. An independent one-dimensional model gives the same. Part of this may be relaxation during the measurement, which is not proven |
+| Residual stress | right shape, but too large: the peak is 1.3 to 1.4 times (ABS) and 2.4 times (polystyrene) the measured one, the tension in the core about 3 times. An independent one-dimensional model gives the same. Part of this may be relaxation during the measurement, which is not proven |
 | Warpage of a real part, shrinkage with fibres, metal inserts | not compared with any measurement |
 | Commercial software | not compared, neither accuracy nor speed |
 

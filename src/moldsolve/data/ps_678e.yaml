@@ -31,6 +31,8 @@ params:
   k:       {value: 0.16,   unit: W/m/K,  source: "10.1002/pen.10585", locator: "p. 1895", note: "melt and solid"}
   cp_melt: {value: 2289.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "above Tg"}
   cp_glass: {value: 1785.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "below Tg"}
+  # --- against the mould ---
+  friction_steel: {value: 0.33, unit: "-", source: "10.3390/jmmp10020045", locator: "Table 4", note: "static, mould steel H13, 65 and 75 C; mean of 8 measurements, 0.24 to 0.50. Another PS: Styrolution PS 165 N"}
   # --- time-temperature shift of the glassy spectrum, eq B.9-B.10 ---
   WLF_C1: {value: 13.37,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 5", note: "base 10. Eq B.9 is printed without the minus sign"}
   WLF_C2: {value: 51.06,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}

@@ -17,7 +17,7 @@ from .query import _round
 from .schema import CaseError, unit_of
 
 SHOWN = ("status", "fill_time_s", "injection_pressure_max_MPa", "clamp_force_max_kN", "hottest_C", "gate_frozen_s", "all_solid_s", "solid_at_ejection", "part_mass_g", "missing_depth_max_um", "mean_linear_shrinkage_percent", "warpage_max_um", "warpage_rms_um",
-         "residual_stress_mises_max_MPa", "cavities_full_apart_s", "runners.mass_g", "runners.share_of_the_shot", "runners.solid_after_s")
+         "residual_stress_mises_max_MPa", "residual_stress_mises_mean_MPa", "cavities_full_apart_s", "runners.mass_g", "runners.share_of_the_shot", "runners.solid_after_s")
 SIGNS = {"<=": lambda a, b: a <= b, ">=": lambda a, b: a >= b, "<": lambda a, b: a < b, ">": lambda a, b: a > b}
 
 

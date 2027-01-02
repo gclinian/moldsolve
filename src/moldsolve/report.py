@@ -40,7 +40,7 @@ NUMBERS = {
     "shear_rate_max_1_s": ("Highest shear rate", "1/s", 1), "shear_stress_99_9pct_MPa": ("Shear stress, 99.9th percentile", "MPa", 1), "coldest_during_filling_C": ("Coldest plastic while filling", "°C", 1),
     "hottest_C": ("Hottest plastic", "°C", 1), "gate_frozen_s": ("Part sealed from the gate after", "s", 1), "solid_at_ejection": ("Solid at ejection", "%", 100), "shot_mass_g": ("Shot mass", "g", 1),
     "part_mass_g": ("Part mass", "g", 1), "missing_depth_max_um": ("Deepest sink mark or void", "µm", 1), "mean_linear_shrinkage_percent": ("Mean linear shrinkage", "%", 1),
-    "warpage_max_um": ("Largest warpage", "µm", 1), "warpage_rms_um": ("Warpage, root mean square", "µm", 1), "residual_stress_mises_max_MPa": ("Largest residual stress (von Mises)", "MPa", 1),
+    "warpage_max_um": ("Largest warpage", "µm", 1), "warpage_rms_um": ("Warpage, root mean square", "µm", 1), "residual_stress_mises_max_MPa": ("Largest residual stress (von Mises)", "MPa", 1), "residual_stress_mises_mean_MPa": ("Residual stress, mean (von Mises)", "MPa", 1),
 }
 ALONG = {"fill_time_s": "filled_after_s", "solid_after_s": "solid_after_s", "shear_rate_max_1_s": "shear_rate_max_1_s"}          # fields that the runners have too, and their name there
 MANY = 8            # gates with a line of their own in a chart

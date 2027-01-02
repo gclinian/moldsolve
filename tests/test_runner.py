@@ -286,8 +286,9 @@ def test_one_cavity_for_two(mould, one):
     channels = case["runners"]["channels"]
     a, b = one[1], run(write("two", stl="two.stl", gate=None, gates=[{"box": [[4, -2, 0], [5, 2, 2]]}, {"box": [[-5, -2, 0], [-4, 2, 2]]}],
                              runners={"nozzle_mm": [0, 0, 21], "channels": [channels[0], channels[1] | {"count": 1}, channels[1] | {"count": 1, "path_mm": [[0, 0, 1], [-4, 0, 1]]}]}), threads=2, log=quiet)
-    for k in ("fill_time_s", "injection_pressure_max_MPa", "gate_frozen_s", "mean_linear_shrinkage_percent", "residual_stress_mises_max_MPa"):
+    for k in ("fill_time_s", "injection_pressure_max_MPa", "gate_frozen_s", "mean_linear_shrinkage_percent"):
         assert b[k] == pytest.approx(a[k], rel=0.01), k
+    assert b["residual_stress_mises_mean_MPa"] == pytest.approx(a["residual_stress_mises_mean_MPa"], rel=0.005)         # the highest one sits in the cells next to the gate that set last, and changes by up to 10 % with the smallest differences
     assert b["part_mass_g"] == pytest.approx(2 * a["part_mass_g"], rel=1e-3) and b["warpage_max_um"] == pytest.approx(a["warpage_max_um"], rel=0.05)
     assert b["runners"]["mass_g"] == pytest.approx(a["runners"]["mass_g"], rel=1e-3) and b["runners"]["share_of_the_shot"] == pytest.approx(a["runners"]["share_of_the_shot"], rel=1e-3)
     (x, y), (g, h) = b["cavities"], b["gates"]

@@ -18,12 +18,12 @@ import yaml
 from . import composite, crystal, fibre, findings, query, report, results, runner, shape, vtk
 from .grid import Spacing
 from .materials import has as material_has
-from .materials import find, load_yaml, overview, table_value, thermal
+from .materials import find, load_yaml, overview, table_value, thermal, value
 from .mould import Channel, build, pipe_film
 from .pvt import tait_from_yaml
 from .results import PackResult
 from .schema import CASE, CHANNEL, GATE, INSERT, REGION, RUNNER, CaseError, completed, problems
-from .viscoelastic import sets_at, solid_from_yaml
+from .viscoelastic import Glass, sets_at, solid_from_yaml
 
 
 def changed(doc: dict, change: dict) -> dict:
@@ -756,7 +756,10 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     late = t_fill - begin["t"]                                      # packing pressure has acted since then
     # The mould opens in z by a length per pascal; relative to the wall thickness, which is taken as the thickness at the thin places.
     give = c["mould_compliance_um_per_MPa"] * 1e-12 / (np.percentile(shape.cells_across(cavity, g)[cavity], 5) * g.dz)
-    P = Packing(F, eos, cp, glass=glass, thin=shape.across_wall(cavity, g) if glass else None, give=float(give), eta_solid=num["eta_solid"], cap_solid=num["eta_max"])
+    loose, friction = None, c["friction"] if c["friction"] is not None else value(doc, "friction_steel") if material_has(doc, "friction_steel") else 0.3
+    if isinstance(glass, Glass):                                    # an elastic solid forgets where it was held
+        loose = shape.columns(cavity, g, F.num.unpack(np.logical_or.reduce(F.gates)))
+    P = Packing(F, eos, cp, glass=glass, thin=shape.across_wall(cavity, g) if glass else None, loose=loose, friction=friction, give=float(give), eta_solid=num["eta_solid"], cap_solid=num["eta_max"])
     valve = lambda t: np.logical_or.reduce([a & o for a, o in zip(F.gates, open_at(t_fill + t, 1.0))])
     pr = P.run(lambda t: hold(late + t), gate=valve, valves=lambda t: open_at(t_fill + t, 1.0), t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], 
                progress=lambda s, d: log(now(s, t_fill + d["t"], d) + f"highest {d['p_max'] / 1e6:.3g} MPa  solid {d['solid']:.1%}"))
@@ -800,6 +803,8 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
     if pr.void is not None:
         cells["missing_depth_um"] = np.where(cavity, 1e6 * results.missing_depth(cavity, pr.void, g), np.nan)
         out |= {"missing_depth_max_um": float(np.nanmax(cells["missing_depth_um"][part])), "deepest_sinks": findings.deepest(part, cells["missing_depth_um"], g, v.origin)}
+    if pr.drawn is not None:
+        out["contraction_in_mould_percent"] = {a: 100 * float(x) for a, x in zip("xyz", pr.drawn[part].mean(0))}
     if c["inserts"]:
         out["inserts"] = _about_inserts(c, v, F.inserts)
     if tool:
@@ -854,7 +859,7 @@ def _eject(c, doc, state, out, log, dev):
     size = np.linalg.norm(left, axis=1)
     dev = w.stress - np.trace(w.stress, axis1=1, axis2=2)[:, None, None] / 3 * np.eye(3)
     mises = np.sqrt(1.5 * (dev**2).sum((1, 2)))
-    out |= {"mean_linear_shrinkage_percent": -100 * float(s), "warpage_max_um": float(1e6 * size.max()), "warpage_rms_um": float(1e6 * np.sqrt((weight * size**2).sum() / weight.sum())), "residual_stress_mises_max_MPa": float(mises.max() / 1e6),
+    out |= {"mean_linear_shrinkage_percent": -100 * float(s), "warpage_max_um": float(1e6 * size.max()), "warpage_rms_um": float(1e6 * np.sqrt((weight * size**2).sum() / weight.sum())), "residual_stress_mises_max_MPa": float(mises.max() / 1e6), "residual_stress_mises_mean_MPa": float(mises.mean() / 1e6),
             "walls": findings.bent_walls(part, g, state["origin"], left)}
     vtk.write_vtu(f"{c['output'] / c['name']}_part.vtu", 1e3 * (w.nodes + state["origin"]), w.cells, point_data={"displacement_mm": 1e3 * w.displacement, "warpage_mm": 1e3 * left},
                   cell_data={"stress_MPa": w.stress / 1e6, "von_mises_MPa": mises / 1e6})

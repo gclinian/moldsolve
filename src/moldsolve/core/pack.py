@@ -11,9 +11,12 @@ sink mark.
 With a glass (viscoelastic.Glass) the deviatoric stress has a memory: the melt viscosity plus Maxwell modes that relax fast above the glass transition and not at all
 well below it. The solid is then elastic by itself and the stress in the mould comes out as well. Without a glass, solid cells get a constant viscosity.
 
-A solid keeps its place in the plane of the wall until ejection, but it comes off the wall as soon as the wall would have to pull at it: across the wall the stress is
-never tensile. That contraction is kept as a strain of the cell (`slack`) and closes again before any pressure builds up (see moldsolve.reference.pack3d, the same model on
-a full grid).
+A solid comes off the wall as soon as the wall would have to pull at it: across the wall the stress is never tensile. That contraction is kept as a strain of the cell
+(`slack`) and closes again before any pressure builds up (see moldsolve.reference.pack3d, the same model on a full grid).
+
+In the plane of the wall a solid keeps its place until ejection, except in the walls of `loose` (shape.columns): they contract there when the tension in them gets larger than
+what friction on the mould can hold, which adds up from the nearest free end (`plane`). There is friction as long as the plastic is pressed on the steel, by its own pressure
+and by the atmosphere. The reference does not have this.
 
 An edge between two layers of cells carries one shear stress. So the stiffness of the two layers acts in series there, and melt between solid layers can still flow
 when it is only one or two cells thick.
@@ -309,7 +312,7 @@ def resistance(Ad: V3, Ao: V3, e: F) -> F:
 
 
 @wp.kernel(enable_backward=False)
-def let_go(o: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, E: AVF, T: AF, m: AD, empty: AF, slack: AD, Ad: AV3, Ao: AV3, Ns: AV3, Ss: AV3, Ks: AV3, es: AF, pn: AD, par: AD,
+def let_go(o: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, E: AVF, T: AF, m: AD, empty: AF, slack: AD, drawn: AD, Ad: AV3, Ao: AV3, Ns: AV3, Ss: AV3, Ks: AV3, es: AF, pn: AD, par: AD,
            p: AD, rate: AD, across: AD):
     """Pressure and thickness of the solid cells that come off the wall, from their mass alone. Left to the flow solver, neighbouring layers would pass on to each other
     what each of them can do by itself, and drift."""
@@ -326,8 +329,8 @@ def let_go(o: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, E: AVF, T: AF, m: A
         y = D(q)
         for _ in range(5):
             v = (sn - y - D(PULL)) / res
-            f = density(e, s, True, D(empty[c]), slack[c] + v * dt, y, D(T[c]), molten(s, c))
-            y = y - (f[0] - want) / (f[0] * (f[1] + dt / res / (D(1.0) - slack[c] - v * dt)))
+            f = density(e, s, True, D(empty[c]), drawn[c] + slack[c] + v * dt, y, D(T[c]), molten(s, c))
+            y = y - (f[0] - want) / (f[0] * (f[1] + dt / res / (D(1.0) - drawn[c] - slack[c] - v * dt)))
         if (sn - y - D(PULL)) / res > -slack[c] / dt:
             q = y
         r = wp.max((sn - q - D(PULL)) / res, -slack[c] / dt)
@@ -337,17 +340,17 @@ def let_go(o: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, E: AVF, T: AF, m: A
 
 
 @wp.kernel(enable_backward=False)
-def source(o: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, T: AF, m: AD, empty: AF, slack: AD, Ad: AV3, Ao: AV3, es: AF, par: AD, p: AD, rate: AD, q: AD, S: AF, p0: AD):
+def source(o: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, T: AF, m: AD, empty: AF, slack: AD, drawn: AD, Ad: AV3, Ao: AV3, es: AF, par: AD, p: AD, rate: AD, q: AD, S: AF, p0: AD):
     """Right-hand side and storage of the mass balance, linear around the pressure p."""
     c = o + wp.tid()
     a, b = D(0.0), F(0.0)
     if has(st[c], FULL):
         dt = par[0]
         solid = has(st[c], SOLID)
-        f = density(e, s, solid, D(empty[c]), slack[c] + rate[c] * dt, p[c], D(T[c]), molten(s, c))
+        f = density(e, s, solid, D(empty[c]), drawn[c] + slack[c] + rate[c] * dt, p[c], D(T[c]), molten(s, c))
         k = f[1]
         if solid and s.on != 0 and rate[c] > -slack[c] / dt:
-            k += dt / D(resistance(Ad[c], Ao[c], es[c])) / (D(1.0) - slack[c] - rate[c] * dt)
+            k += dt / D(resistance(Ad[c], Ao[c], es[c])) / (D(1.0) - drawn[c] - slack[c] - rate[c] * dt)
         extra = outflow(g, x, m, c) / m[c] - div_at(g, x, c)        # outflow is denser or lighter than the cell itself
         a = (D(1.0) - f[0] / m[c]) / dt - extra
         b = F(f[0] * k / (dt * m[c]))
@@ -490,13 +493,149 @@ def finish(o: int, n: int, modes: int, g: Grid, st: AB, e: Eos, s: Solid, factor
         T[c] = F(t2 + warming_by_pressure(volume_of(e, p, t2, molten(s, c)), D(cp), t2) * (p - wp.max(pn[c], D(0.0))))
 
 
+@wp.struct
+class Loose:
+    """shape.Columns, with the cells by their number."""
+    start: wp.array(dtype=int)
+    cells: wp.array(dtype=int)
+    normal: wp.array(dtype=int)
+    free: wp.array(dtype=int)
+    faces: wp.array(dtype=int)
+    row_start: wp.array(dtype=int)
+    row: wp.array(dtype=int)
+    row_axis: wp.array(dtype=int)
+    row_ends: wp.array(dtype=int)
+    anchor: wp.array(dtype=int)
+    friction: D             # coefficient
+
+
 @wp.kernel(enable_backward=False)
-def fill_up(o: int, st: AB, e: Eos, s: Solid, x: AV, T: AF, empty: AF, slack: AD, m: AD, par: AD, feed: AD):
+def press(o: int, n: int, modes: int, w: Loose, st: AB, x: AV, N: AV3, push: AD):
+    """Pressure between mould and wall, for every line of cells across the wall. The plastic lies on the steel without air between them, so the atmosphere presses it on until it comes off."""
+    j = o + wp.tid()
+    a = w.normal[j]
+    s, count = D(0.0), D(0.0)
+    for i in range(w.start[j], w.start[j + 1]):
+        c = w.cells[i]
+        t = F(0.0)
+        for k in range(modes):
+            t += N[c + k * n][a]
+        s += x[c][3] - D(t)
+        count += D(1.0)
+    push[j] = wp.max(s / count + D(PULL), D(0.0))
+
+
+@wp.kernel(enable_backward=False)
+def grip(o: int, lines: int, g: Grid, w: Loose, push: AD, most: AD):
+    """The force that friction can hold in a wall: what adds up from its free end, or from the nearer one of two. Nothing moves at the gate. In the unit of a sum of stresses over the cells of a line across."""
+    j = o + wp.tid()
+    b = w.row_axis[j]
+    h = wp.vec3d(D(1.0) / g.rx, D(1.0) / g.ry, D(1.0) / g.rz)
+    stuck = D(1e30)
+    s = stuck
+    if w.row_ends[j] & 1:
+        s = D(0.0)
+    for i in range(w.row_start[j], w.row_start[j + 1]):
+        k = w.row[i]
+        add = D(0.5) * w.friction * D(w.faces[k]) * push[k] * h[b] / h[w.normal[k]]
+        if w.anchor[k] != 0:
+            s = stuck
+        s += add
+        most[b * lines + k] = s
+        s += add
+    s = stuck
+    if w.row_ends[j] & 2:
+        s = D(0.0)
+    for r in range(w.row_start[j + 1] - w.row_start[j]):
+        k = w.row[w.row_start[j + 1] - 1 - r]
+        add = D(0.5) * w.friction * D(w.faces[k]) * push[k] * h[b] / h[w.normal[k]]
+        if w.anchor[k] != 0:
+            s = stuck
+        s += add
+        most[b * lines + k] = wp.min(most[b * lines + k], s)
+        s += add
+
+
+@wp.func
+def slide(f: D, most: D, c: D) -> D:
+    """Strain that brings the force f down to what friction holds."""
+    if f > most:
+        return (most - f) / c
+    if f < -most:
+        return (-most - f) / c
+    return D(0.0)
+
+
+@wp.kernel(enable_backward=False)
+def draw_in(o: int, n: int, lines: int, w: Loose, e: Eos, s: Solid, st: AB, T: AF, empty: AF, eg: AF, es: AF, par: AD, most: AD, x: AV, N: AV3, slack: AD, drawn: AD, plane: AV3):
+    """A wall contracts in its plane inside the mould as far as friction lets it. One line of cells across the wall at a time; `plane` adds up the contraction along x, y and z, `drawn` its share of the volume."""
+    j = o + wp.tid()
+    a = w.normal[j]
+    b, d = (a + 1) % 3, (a + 2) % 3
+    dt = par[0]
+    fb, fd, c1, c2, solid = D(0.0), D(0.0), D(0.0), D(0.0), D(0.0)
+    for i in range(w.start[j], w.start[j + 1]):
+        c = w.cells[i]
+        if not has(st[c], FULL):
+            return
+        t = V3()
+        for k in range(s.modes):
+            t += N[c + k * n]
+        p = x[c][3]
+        fb += D(t[b]) - p
+        fd += D(t[d]) - p
+        if has(st[c], SOLID):
+            solid += D(1.0)
+        K = D(1.0) / density(e, s, has(st[c], SOLID), D(empty[c]), drawn[c] + slack[c], p, D(T[c]), molten(s, c))[1]
+        G = D(es[c]) / dt
+        q = K + D(4.0 / 3.0) * G
+        c1 += D(4.0) * G * (K + G / D(3.0)) / q                 # stiffness in the plane while the thickness is free
+        c2 += D(2.0) * G * (K - D(2.0 / 3.0) * G) / q
+    if solid == D(0.0) or c1 < D(1e5):
+        return
+    mb, md = D(1e30), D(1e30)
+    if w.free[j] & (1 << b):
+        mb = most[b * lines + j]
+    if w.free[j] & (1 << d):
+        md = most[d * lines + j]
+    z0 = plane[w.cells[w.start[j]]]
+    eb, ed = D(0.0), D(0.0)
+    for _ in range(12):                                         # both directions at once, each with the other one as it is
+        eb = wp.min(slide(fb + c2 * ed, mb, c1), D(z0[b]))      # it cannot become longer than the cavity
+        ed = wp.min(slide(fd + c2 * eb, md, c1), D(z0[d]))
+    if eb == D(0.0) and ed == D(0.0):
+        return
+    for i in range(w.start[j], w.start[j + 1]):
+        c = w.cells[i]
+        y = V4(x[c])
+        K = D(1.0) / density(e, s, has(st[c], SOLID), D(empty[c]), drawn[c] + slack[c], y[3], D(T[c]), molten(s, c))[1]
+        G = D(es[c]) / dt
+        ea = D(0.0)
+        if has(st[c], SOLID):
+            ea = -(K - D(2.0 / 3.0) * G) / (K + D(4.0 / 3.0) * G) * (eb + ed)
+            y[3] = y[3] - K * (ea + eb + ed)
+            x[c] = y
+            slack[c] = slack[c] - ea
+        m = (ea + eb + ed) / D(3.0)
+        v, z = V3(), V3(plane[c])
+        v[a] = F(ea - m)
+        v[b] = F(eb - m)
+        v[d] = F(ed - m)
+        for k in range(s.modes):
+            N[c + k * n] = N[c + k * n] + F(2.0) * eg[c + k * n] / F(dt) * v
+        z[b] = z[b] - F(eb)
+        z[d] = z[d] - F(ed)
+        plane[c] = z
+        drawn[c] = drawn[c] - eb - ed
+
+
+@wp.kernel(enable_backward=False)
+def fill_up(o: int, st: AB, e: Eos, s: Solid, x: AV, T: AF, empty: AF, slack: AD, drawn: AD, m: AD, par: AD, feed: AD):
     """Mass that the held cells must get per substep, apart from what flows through them. par[1]: number of substeps."""
     c = o + wp.tid()
     a = D(0.0)
     if has(st[c], HELD):
-        a = (density(e, s, has(st[c], SOLID), D(empty[c]), slack[c], x[c][3], D(T[c]), molten(s, c))[0] - m[c]) / par[1]
+        a = (density(e, s, has(st[c], SOLID), D(empty[c]), drawn[c] + slack[c], x[c][3], D(T[c]), molten(s, c))[0] - m[c]) / par[1]
     feed[c] = a
 
 
@@ -624,7 +763,7 @@ def sensors(o: int, x: AV, zz: AF, out: AD):
 
 
 @wp.kernel(enable_backward=False)
-def survey(o: int, n: int, size: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, zz: AF, T: AF, m: AD, empty: AF, slack: AD, got: AD, top: AB, out: A8):
+def survey(o: int, n: int, size: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, zz: AF, T: AF, m: AD, empty: AF, slack: AD, drawn: AD, got: AD, top: AB, out: A8):
     """Sums: mass, solid cells, mass that came in, normal stress on the topmost cells of all columns along z. Largest: pressure, temperature, mismatch with the equation of state, outflow."""
     j = o + wp.tid()
     r = V8()
@@ -639,7 +778,7 @@ def survey(o: int, n: int, size: int, g: Grid, st: AB, e: Eos, s: Solid, x: AV, 
             if top[c] != wp.uint8(0):
                 r[3] += felt(x[c][3], zz[c])
             if has(st[c], FULL):
-                f = density(e, s, has(st[c], SOLID), D(empty[c]), slack[c], x[c][3], D(T[c]), molten(s, c))
+                f = density(e, s, has(st[c], SOLID), D(empty[c]), drawn[c] + slack[c], x[c][3], D(T[c]), molten(s, c))
                 r[6] = wp.max(r[6], wp.abs(m[c] / f[0] - D(1.0)))
     out[j] = r
 
@@ -712,9 +851,9 @@ def check_volume(eos, crystals):
 
 class Packing:
     """Goes on from a Filling, with its crystals if it has any. gate: index of its gate that feeds. `glass`: viscoelastic.Glass, viscoelastic.Elastic or None. cp: value or function of T.
-    thin: shape.across_wall of the part, needed with a glass."""
+    thin: shape.across_wall of the part, needed with a glass. loose: shape.columns of the part, the walls that can contract inside the mould against `friction` (coefficient, between plastic and steel); without it all are held until ejection."""
 
-    def __init__(self, fill, eos, cp, *, glass=None, thin=None, give=0.0, eta_solid=1e9, cap_solid=1e8):
+    def __init__(self, fill, eos, cp, *, glass=None, thin=None, loose=None, friction=0.0, give=0.0, eta_solid=1e9, cap_solid=1e8):
         from .stokes import V8 as Vec
         self.fill, self.num = fill, fill.num
         dev = self.dev = fill.dev
@@ -744,9 +883,9 @@ class Packing:
         self.eta, self.H2 = z(n, F), fill.H2
         self.T, self.T2, self.src = fill.T, fill.T2, fill.src
         self.gain, self.Tp, self.shift, self.rc = fill.gain, fill.Tp, fill.shift, fill.rc
-        self.m, self.m2, self.p, self.pn, self.rate, self.across, self.slack, self.feed, self.got = (z(n) for _ in range(9))
+        self.m, self.m2, self.p, self.pn, self.rate, self.across, self.slack, self.drawn, self.feed, self.got = (z(n) for _ in range(10))
         self.void, self.pf, self.tf, self.es, self.zz = (z(n, F) for _ in range(5))
-        self.Ns, self.Ss, self.Ks, self.No, self.So, self.Ad, self.Ao = (z(n, V3) for _ in range(7))
+        self.Ns, self.Ss, self.Ks, self.No, self.So, self.Ad, self.Ao, self.plane = (z(n, V3) for _ in range(8))
         self.left, self.eg = z(modes * n, F), z(modes * n, F)
         self.N, self.S, self.K = (z(modes * n if glass is not None or i == 2 else modes * n, V3) for i in range(3))
         self.st2, self.par = z(n, wp.uint8), z(4)
@@ -754,6 +893,13 @@ class Packing:
         if glass is not None:
             A = np.asarray(thin, np.float32)
             self.Ad.assign(num.pack(np.stack([A[0, 0], A[1, 1], A[2, 2]], -1))), self.Ao.assign(num.pack(np.stack([A[0, 1], A[0, 2], A[1, 2]], -1)))
+        self.loose = None
+        if loose is not None and len(loose.normal) and glass is not None and not s.rigid:          # an elastic solid forgets what held it
+            self.loose = Loose()
+            for k, a in (loose._asdict() | {"cells": num.index.ravel()[loose.cells]}).items():
+                setattr(self.loose, k, dev.array(np.asarray(a, np.int32), int))
+            self.loose.friction = float(friction)
+            self.push, self.most = z(len(loose.normal)), z(3 * len(loose.normal))
         hv = V3(*fl.h)
         parts = self.parts = [[z(k, Vec) for k in fl.sizes] for _ in range(2)]
 
@@ -782,8 +928,8 @@ class Packing:
                 run(rates, n, [g, st, fl.factor, fl.x], [self.E])
 
         def balance():
-            run(let_go, n, [g, st, e, s, fl.x, self.E, self.T, self.m, self.void, self.slack, self.Ad, self.Ao, self.Ns, self.Ss, self.Ks, self.es, self.pn, self.par], [self.p, self.rate, self.across])
-            run(source, n, [g, st, e, s, fl.x, self.T, self.m, self.void, self.slack, self.Ad, self.Ao, self.es, self.par, self.p, self.rate], [fl.q, fl.S, fl.p0])
+            run(let_go, n, [g, st, e, s, fl.x, self.E, self.T, self.m, self.void, self.slack, self.drawn, self.Ad, self.Ao, self.Ns, self.Ss, self.Ks, self.es, self.pn, self.par], [self.p, self.rate, self.across])
+            run(source, n, [g, st, e, s, fl.x, self.T, self.m, self.void, self.slack, self.drawn, self.Ad, self.Ao, self.es, self.par, self.p, self.rate], [fl.q, fl.S, fl.p0])
             if glass is not None:
                 run(old_stress, n, [g, st, s, fl.factor, fl.x, self.pn, self.p, self.par, self.rate, self.Ad, self.Ao, self.es, self.Ns, self.Ss], [self.No, self.So])
                 run(stress_force, n, [g, st, fl.factor, self.No, self.So], [fl.force])
@@ -798,6 +944,12 @@ class Packing:
             if glass is not None:
                 run(let_go_rate, n, [g, st, s, fl.x, self.E, self.slack, self.Ad, self.Ao, self.Ns, self.Ss, self.Ks, self.es, self.pn, self.par], [self.rate])
             run(finish, n, [n, modes, g, st, e, s, fl.factor, fl.x, self.E, self.H, self.eta, self.eg, self.K, self.rate, self.Ad, self.Ao, self.pn, self.par, self.m, fl.eta, self.es], [self.slack, self.N, self.S, self.T, self.zz])
+            if self.loose:
+                lo, lines, rows_ = self.loose, len(loose.normal), len(loose.row_axis)
+                deep, long_ = max(1, len(loose.cells) // lines), max(1, len(loose.row) // max(rows_, 1))
+                dev.run(press, lines, [n, modes, lo, st, fl.x, self.N], [self.push], each=deep)
+                dev.run(grip, rows_, [lines, g, lo, self.push], [self.most], each=long_)
+                dev.run(draw_in, lines, [n, lines, lo, e, s, st, self.T, self.void, self.eg, self.es, self.par, self.most], [fl.x, self.N, self.slack, self.drawn, self.plane], each=deep)
             run(set_zero, n, [], [self.got])
             reduce(parts[0], drain, [g, st, fl.x], total_first_max)
 
@@ -808,12 +960,12 @@ class Packing:
         def mark():
             run(freeze, n, [st, e, s, self.T, fl.x, self.par], [self.void, self.pf, self.tf, self.st2])
             dev.copy(st, self.st2)
-            reduce(parts[1], survey, [g, st, e, s, fl.x, self.zz, self.T, self.m, self.void, self.slack, self.got, fill.top], total_mixed)
+            reduce(parts[1], survey, [g, st, e, s, fl.x, self.zz, self.T, self.m, self.void, self.slack, self.drawn, self.got, fill.top], total_mixed)
 
         P = dev.program
         self.felt, self.fed = z(n), z(n, wp.uint8)
         self.do = {k: P(f) for k, f in dict(hold=lambda: run(hold_gate, n, [self.fed, self.par], [st, fl.held]), pin=lambda: run(pin, n, [st, fl.held], [fl.x]), felt=lambda: run(sensors, n, [fl.x, self.zz], [self.felt]), viscosity=viscosity, start=start, old=old, balance=balance, after=after, end=end, carry=carry, mark=mark,
-                                            feed_up=lambda: run(fill_up, n, [st, e, s, fl.x, self.T, self.void, self.slack, self.m, self.par], [self.feed])).items()}
+                                            feed_up=lambda: run(fill_up, n, [st, e, s, fl.x, self.T, self.void, self.slack, self.drawn, self.m, self.par], [self.feed])).items()}
         self.zero = z(n, F)
         self.conduction = Conduction(fl, w, self.gain, self.rc, self.T, self.zero, PART, cp, fill.crystals)
 
@@ -931,7 +1083,7 @@ class Packing:
         from ..results import PackResult
         num, n, dev = self.num, self.num.n, self.dev
         up = num.unpack
-        void = stress = slack = None
+        void = stress = slack = drawn = None
         if self.glass is not None:
             dev.run(cell_stress, n, [n, self.solid.modes, self.flow.g, self.N, self.S, self.Ks, self.E], [self.No, self.So])
             a, b = up(self.No.numpy()), up(self.So.numpy())
@@ -939,9 +1091,12 @@ class Packing:
             d, o, s = up(self.Ad.numpy()), up(self.Ao.numpy()), up(self.slack.numpy())
             A = np.stack([np.stack([d[..., 0], o[..., 0], o[..., 1]], -1), np.stack([o[..., 0], d[..., 1], o[..., 2]], -1), np.stack([o[..., 1], o[..., 2], d[..., 2]], -1)], -1)
             void, slack = up(self.void.numpy()).astype(float), s[..., None, None] * A
+            if self.loose:
+                drawn = up(self.plane.numpy()).astype(float)
+                slack = slack + drawn[..., None] * np.eye(3)
         cav = num.index > 0
         nan = lambda a: np.where(cav, up(a), np.nan)
-        return PackResult(up(self.T.numpy()).astype(float), up(self.flow.x.numpy()[:, 3]), up(self.m.numpy()) * self.flow.vol, nan(self.pf.numpy()), nan(self.tf.numpy()), history, status, void, stress, probes, slack,
+        return PackResult(up(self.T.numpy()).astype(float), up(self.flow.x.numpy()[:, 3]), up(self.m.numpy()) * self.flow.vol, nan(self.pf.numpy()), nan(self.tf.numpy()), history, status, void, stress, probes, slack, drawn,
                           1.0 - up(self.solid.melt.numpy()).astype(float) if self.fill.crystals else None)
 
 
@@ -968,9 +1123,9 @@ def let_go_rate(o: int, g: Grid, st: AB, s: Solid, x: AV, E: AVF, slack: AD, Ad:
     rate[c] = r
 
 
-def pack(cavity, gate, f, T, p, g, viscosity, eos, hold, *, T_melt, T_wall, k, cp, glass=None, give=0.0, h_wall=1e4, eta_solid=1e9, device=None, t_end=60.0, **how):
-    """Packing from given fields on the box, with the arguments of moldsolve.reference.pack3d.pack."""
-    from ..shape import across_wall
+def pack(cavity, gate, f, T, p, g, viscosity, eos, hold, *, T_melt, T_wall, k, cp, glass=None, give=0.0, h_wall=1e4, eta_solid=1e9, device=None, t_end=60.0, friction=None, **how):
+    """Packing from given fields on the box, with the arguments of moldsolve.reference.pack3d.pack. friction: with a number, the walls contract in the mould against it."""
+    from ..shape import across_wall, columns
     from . import law
     from .device import Device
     from .fill import Filling
@@ -984,5 +1139,5 @@ def pack(cavity, gate, f, T, p, g, viscosity, eos, hold, *, T_melt, T_wall, k, c
     x[:, 3] = num.pack(np.maximum(np.asarray(p, float), 0.0))
     F_.flow.x.assign(x), F_.T.assign(num.pack(T).astype(np.float32)), F_.f.assign(num.pack(np.asarray(f, float)))
     F_.p_gate = float(x[F_.gates[0], 3].mean()) if gate.any() else 0.0
-    P = Packing(F_, eos, cp, glass=glass, thin=across_wall(cavity, g) if glass is not None else None, give=give, eta_solid=eta_solid)
+    P = Packing(F_, eos, cp, glass=glass, thin=across_wall(cavity, g) if glass is not None else None, loose=None if friction is None else columns(cavity, g, gate), friction=friction or 0.0, give=give, eta_solid=eta_solid)
     return P.run(hold, t_end=t_end, **how)

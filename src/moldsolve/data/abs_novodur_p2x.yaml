@@ -30,6 +30,8 @@ params:
   k:       {value: 0.16,   unit: W/m/K,  source: "10.1002/pen.10585", locator: "p. 1895", note: "melt and solid; the same value as for PS"}
   cp_melt: {value: 2289.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "above Tg; the same value as for PS"}
   cp_glass: {value: 1785.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "below Tg; the same value as for PS"}
+  # --- against the mould ---
+  friction_steel: {value: 0.4, unit: "-", source: "10.3390/jmmp10020045", locator: "section 1, text", note: "middle of the range 0.3 to 0.5 that is given there as typical for ABS on steel; not measured on this grade"}
   # --- time-temperature shift of the glassy spectrum, eq B.9-B.10 ---
   WLF_C1: {value: 14.22,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 5", note: "base 10. Eq B.9 is printed without the minus sign"}
   WLF_C2: {value: 47.01,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}

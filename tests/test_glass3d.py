@@ -27,15 +27,15 @@ def plate(pack, nz, eos, glass, t_end, dt_max, *, T0=473.0, T_wall=328.0, p0=8e7
                 k=k, cp=cp, glass=glass, give=give, h_wall=h, t_end=t_end, dt0=dt0, dt_max=dt_max, growth=1.1, tol=1e-5)
 
 
-def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0, k=0.16, cp=1900.0, give=0.0, eta=1e3):
+def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0, k=0.16, cp=1900.0, give=0.0, eta=1e3, slides=False):
     """The same plate, written separately: material points with one strain (z). Unknown: the stress sigma_zz, equal at all z. The strains
-    must add up to the opening of the mould, and every point keeps its mass."""
+    must add up to the opening of the mould, and every point keeps its mass. slides: no friction in the plane, so the plate gets shorter there as soon as it would pull; it cannot get longer than the cavity."""
     dz = H / 2 / nz
     v = lambda p, T: np.asarray(eos.v(p, T))
     T, rho = np.full(nz, T0), 1 / v(p0, np.full(nz, T0)) * (1 + give * p0)
     G, tau = np.array(glass.G)[:, None], np.array(glass.tau)[:, None]
     e, s, p, sig = np.full(nz, give * p0), np.zeros((len(glass.G), nz)), np.full(nz, p0), -p0      # e: strain in z since the cavity was undeformed
-    out = []
+    out, short = [], 0.0                                    # short: strain in the plane, the same along x and y
     for a, b in zip(times[:-1], times[1:]):
         dt, d, K = b - a, dz * (1 + e), np.zeros((nz, nz))      # d: how thick the points are now
         for i in range(nz - 1):
@@ -47,27 +47,37 @@ def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0
         left, eff = np.exp(-x), G * dt * -np.expm1(-x) / x
         stiff = eff.sum(0) + eta
 
-        def local(sig):                                 # strain, pressure and stress of every point for a given sigma_zz, by Newton on the strain
+        def local(sig, now):                            # strain, pressure and stress of every point for a given sigma_zz and strain in the plane, by Newton on the strain in z
             y = e.copy()
             for _ in range(50):
-                szz = (left * s).sum(0) + 2 * stiff * (2 / 3) * np.log((1 + y) / (1 + e)) / dt
+                szz = (left * s).sum(0) + 2 * stiff * (2 / 3) * (np.log((1 + y) / (1 + e)) - now + short) / dt
                 q = szz - sig                           # pressure = -(mean stress)
-                f = (1 + y) / v(q, T) - rho
+                f = (1 + y) * (1 + 2 * now) / v(q, T) - rho
                 df = 1 / v(q, T) + (1 + y) / v(q, T) * np.asarray(eos.compressibility(q, T)) * stiff * 4 / 3 / dt / (1 + y)
                 y = y - f / df
                 if np.abs(f / df).max() < 1e-13:
                     break
             return y, q
 
-        gap = lambda q: local(q)[0].mean() - give * max(-q, 0.0)                # the closed plate: total strain equals the opening under -sigma_zz
-        sig, before = brentq(gap, -2e8, 0.0, xtol=1e-2) if gap(0.0) > 0 else 0.0, p
-        y, p = local(sig)
+        def closed(now):                                # the closed plate: total strain equals the opening under -sigma_zz. Also the pull in the plane, mean over the thickness
+            gap = lambda q: local(q, now)[0].mean() - give * max(-q, 0.0)
+            sig = brentq(gap, -2e8, 0.0, xtol=1e-2) if gap(0.0) > 0 else 0.0
+            y, q = local(sig, now)
+            return sig, y, q, (-(sig + q) / 2 - q).mean()
+
+        before, now = p, short
+        sig, y, p, pull = closed(now)
+        if slides and (pull > 0 or now < 0):
+            for _ in range(4):
+                slope = (closed(now + 1e-6)[3] - pull) / 1e-6
+                now = min(now - pull / slope, 0.0)
+                sig, y, p, pull = closed(now)
         dvdT = (v(p, T + 0.01) - v(p, T - 0.01)) / 0.02
         T = T + T * dvdT / cp * (np.maximum(p, 0) - np.maximum(before, 0))      # falling pressure cools the melt
-        s, e = left * s + 2 * eff * (2 / 3) * np.log((1 + y) / (1 + e)) / dt, y
+        s, e, short = left * s + 2 * eff * (2 / 3) * (np.log((1 + y) / (1 + e)) - now + short) / dt, y, now
         out.append(sig)
     at, cell = np.cumsum(dz * (1 + e)) - dz * (1 + e) / 2, (np.arange(nz) + 0.5) * dz * (1 + e.mean())     # where the points are now, and the cells of a fixed grid
-    return *(np.interp(cell, at, a) for a in (T, p, -s.sum(0) / 2)), np.array(out)      # deviatoric xx = -zz / 2
+    return *(np.interp(cell, at, a) for a in (T, p, -s.sum(0) / 2)), np.array(out), *([short] if slides else [])      # deviatoric xx = -zz / 2
 
 
 @pytest.mark.parametrize("give", [0.0, 1.15e-10])
@@ -98,6 +108,38 @@ def test_solid_comes_off_the_wall(pack):
     print("in-plane stress from centre to wall (MPa)", (plane[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2), "| across", (across[::3] / 1e6).round(3), "| thinner by (1e-3)", (1e3 * slack[::3]).round(2))
     assert np.abs(across).max() < 1.05 * PULL and sig[-1] > -1e4 and np.abs(plane - want).max() < 0.08 * want.max()
     assert (slack > 5e-4).all() and np.allclose(r.slack[0, 0, :, 0, 0], 0)          # every layer takes part, and only across the wall
+
+
+def strip(device, friction, nx=3, gate=False, p0=4e7, nz=12, dx=5e-3, t_end=20.0):
+    """A corner of a plate with planes of symmetry through its middle, which can contract in the mould."""
+    from moldsolve.core.pack import pack
+    g = Spacing(dx, dx, H / 2 / nz, (not gate, False, True, False, True, False))
+    cav, at = np.ones((nx, 3, nz), bool), np.zeros((nx, 3, nz), bool)
+    at[0] = gate
+    return g, pack(cav, at, cav * 1.0, np.full(cav.shape, 473.0), np.full(cav.shape, p0), g, newtonian(1e3), PS, lambda t: None, T_melt=473.0, T_wall=328.0, k=0.16, cp=1900.0, glass=GLASS, h_wall=3000.0, t_end=t_end, dt0=1e-3, dt_max=0.1,
+                   growth=1.1, tol=1e-5, friction=friction, device=device)
+
+
+def test_plate_slides_in_the_mould(device):
+    """Without friction a plate gets shorter as soon as its skin would pull at its ends: against the one-dimensional calculation."""
+    g, r = strip(device, 0.0, dx=20e-3)                                                       # wide cells: little melt flows to the cold edge
+    T, p, sxx, sig, short = reference(12, PS, GLASS, np.concatenate([[0], r.history["t"]]), p0=4e7, slides=True)
+    plane, want, drawn = r.stress[0, 0, :, 0, 0] - r.p[0, 0], sxx - p, r.drawn[0, 0, 0]
+    print(f"shorter by {100 * drawn[0]:.4f} and {100 * drawn[1]:.4f} %, 1-D {-100 * short:.4f} % | in-plane stress from centre to wall (MPa)", (plane[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2))
+    assert short < -5e-4 and drawn[:2] == pytest.approx(-short, rel=0.05) and drawn[2] == 0 and abs(plane.mean()) < 0.02e6
+    assert np.abs(plane - want).max() < 0.1 * np.ptp(want)
+
+
+def test_friction_holds_the_plate(device):
+    """What a wall pulls with is never more than friction can hold on the way to its free end. Enough friction is the same as being held, until the plate comes off the wall."""
+    held, much, some = (strip(device, mu, nx=12, gate=True, t_end=3.0)[1] for mu in (None, 1e9, 0.3))
+    pull = lambda r: (r.stress[:, 0, :, 0, 0] - r.p[:, 0]).mean(-1)
+    way, most = (11.5 - np.arange(12)) * 5e-3, 0.3 * PULL / (H / 2)                                   # only the atmosphere presses it on when the melt has no pressure any more
+    print("shorter by (%)", (100 * some.drawn[:, 0, 0, 0]).round(3), "pull (MPa)", (pull(some) / 1e6).round(3), "held", (pull(held) / 1e6).round(3))
+    assert held.drawn is None and not much.drawn.any() and np.allclose(much.stress, held.stress, rtol=0, atol=10.0)
+    assert some.drawn[0].max() == 0 and (pull(some)[1:] < 1.05 * most * way[1:] + 1e3).all() and pull(held)[-1] > 2 * pull(some)[-1]
+    later = strip(device, 0.3, nx=12, gate=True)[1].drawn[:, 0, 0, 0]
+    assert later[0] == 0 and (np.diff(later[2:]) > 0).all() and later[-1] > 2e-3                          # the gate holds one end, the other one moves most. (Next to the gate the end of the cavity cools it, too.)
 
 
 def test_solid_that_is_stiff_above_the_transition_of_its_volume(pack):

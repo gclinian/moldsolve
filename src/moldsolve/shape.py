@@ -342,6 +342,100 @@ def walls(part, g: Spacing):
     return t, axis
 
 
+class Columns(NamedTuple):
+    """Straight lines of cells through walls whose normal is an axis of the grid, from surface to surface, and rows of such lines side by side."""
+    start: np.ndarray       # (n + 1), where each line begins in `cells`
+    cells: np.ndarray       # numbers in the raveled grid
+    normal: np.ndarray      # (n), axis
+    free: np.ndarray        # (n), sum of 1, 2, 4 for the axes x, y, z in the plane of the wall along which no steel holds it
+    faces: np.ndarray       # (n), 2, or 1 if it ends at a plane of symmetry
+    row_start: np.ndarray   # (rows + 1), where each row begins in `row`
+    row: np.ndarray         # numbers of the lines, in order along the axis of the row
+    row_axis: np.ndarray    # (rows)
+    row_ends: np.ndarray    # (rows), sum of 1 if the low end is free to move and 2 if the high one is: not at a plane of symmetry, nor where another wall stands on it
+    anchor: np.ndarray      # (n), true where a gate holds it
+
+
+def holds(part, g: Spacing) -> np.ndarray:
+    """(bodies, 3): whether the mould keeps a separate body from contracting along an axis, because steel lies between two places of it on a line along that axis: a core in a box, a pin in a hole."""
+    from scipy.ndimage import find_objects, label
+    number, n = label(part)
+    out = np.zeros((n, 3), bool)
+    for i, box in enumerate(find_objects(number)):
+        for a in range(3):
+            lo, hi = g.sym[2 * a], g.sym[2 * a + 1]                  # behind such a plane lies the other half
+            q = np.moveaxis(number[tuple(slice(0 if lo else s.start, None if hi else s.stop) if b == a else s for b, s in enumerate(box))] == i + 1, a, 0)
+            before, after = np.logical_or.accumulate(q, 0), np.logical_or.accumulate(q[::-1], 0)[::-1]
+            out[i, a] = (~q & (q.any(0) if lo else before) & (q.any(0) if hi else after)).any()
+    return out
+
+
+def _lines(part, g: Spacing):
+    """start, cells, normal and free of Columns."""
+    from scipy.ndimage import label
+    axis, number, held = walls(part, g)[1], label(part)[0], holds(part, g)
+    index, size, cells, normal, free = np.arange(part.size).reshape(part.shape), [], [], [], []
+    for a in range(3):
+        p, mine, body, at = (np.moveaxis(v, a, -1) for v in (part, axis == a, number, index))
+        begins = p & ~np.concatenate([np.zeros_like(p[..., :1]), p[..., :-1]], -1)
+        run = np.cumsum(begins)[p.ravel()] - 1                       # every straight run through the part along this axis
+        loose = sum((1 << b) * ~held[body[begins] - 1, b] for b in range(3) if b != a)
+        good = (np.bincount(run, mine[p]) == np.bincount(run)) & (loose > 0)
+        size.append(np.bincount(run)[good])
+        cells.append(at[p][good[run]])
+        normal.append(np.full(good.sum(), a))
+        free.append(loose[good])
+    return np.r_[0, np.cumsum(np.concatenate(size))], *map(np.concatenate, (cells, normal, free))
+
+
+def columns(part, g: Spacing, gate=None) -> Columns:
+    """The walls that can contract in their plane inside the mould, as far as friction lets them. Left out, and so held: inclined walls, places where walls meet, and directions in which steel holds the part (`holds`). gate: cells that stay where they are."""
+    part = np.asarray(part, bool)
+    if gate is not None and np.shape(gate) != part.shape:
+        raise ValueError(f"the gate is a mask over the box of the part, {part.shape}, not {np.shape(gate)}")
+    start, cells, normal, free = _lines(part, g)
+    n, shape = len(normal), np.array(part.shape)
+    low, high = (np.stack(np.unravel_index(cells[i], part.shape), -1) for i in (start[:-1], start[1:] - 1))
+    sym, each = np.reshape(g.sym, (3, 2)), np.arange(n)
+    faces = 2 - (sym[normal, 0] & (low[each, normal] == 0)) - (sym[normal, 1] & (high[each, normal] == shape[normal] - 1))
+    line_of = np.repeat(each, np.diff(start))
+    anchor = np.zeros(n, bool) if gate is None else np.bincount(line_of, np.asarray(gate, bool).ravel()[cells], n) > 0
+    owner = np.full(part.shape, -1)
+    owner.ravel()[cells] = line_of
+    owner, run = np.pad(owner, 1, constant_values=-1), np.stack([np.pad(np.where(part, r, 0), 1) for r, _ in _runs(part, g)])
+    middle, size = (low + high) // 2 + 1, np.diff(start)              # in the padded box
+    row_start, row, row_axis, row_ends = [0], [], [], []
+
+    def leads_out(line, b, side):
+        """Whether the wall ends beyond a line, within its own thickness. If it does not, something stands on it there that holds it, or it goes on in another direction."""
+        at, out, on = middle[line], np.zeros(len(line), bool), np.ones(len(line), bool)
+        reach = np.ceil(size[line] * np.array(g[:3])[normal[line]] / g[b])
+        for k in range(1, 2 + int(reach.max(initial=0))):
+            at[:, b] += side * on
+            across = run[(normal[line], *at.T)]
+            out |= on & (across == 0)
+            on &= (across > 0) & (across <= 1.5 * size[line]) & (k <= reach)
+        return out & ~(sym[b, max(side, 0)] & (at[:, b] == (0 if side < 0 else shape[b] + 1)))
+
+    for b in range(3):
+        mine = free & (1 << b) > 0
+        after = np.where(mine, owner[tuple((middle + np.eye(3, dtype=int)[b]).T)], -1)                 # the line next to it, in the same wall
+        after[(after >= 0) & ((normal[after] != normal) | ~mine[after])] = -1
+        after[np.setdiff1d(each, np.unique(after, return_index=True)[1])] = -1                       # where the wall gets thinner or thicker, one line may be next to two
+        heads = np.setdiff1d(each[mine], after)
+        chain = [heads]
+        while (chain[-1] >= 0).any():
+            chain.append(np.where(chain[-1] >= 0, after[chain[-1]], -1))
+        chain = np.stack(chain, 1)
+        long = (chain >= 0).sum(1)
+        last = chain[np.arange(len(heads)), long - 1]
+        row.append(chain[chain >= 0])
+        row_start.extend(row_start[-1] + np.cumsum(long))
+        row_axis.append(np.full(len(heads), b))
+        row_ends.append(1 * leads_out(heads, b, -1) + 2 * leads_out(last, b, 1))
+    return Columns(start, cells, normal, free, faces, np.array(row_start), *map(np.concatenate, (row, row_axis, row_ends)), anchor)
+
+
 def _largest_in_run(part, a, ax):
     """The largest value of `a` in the straight run through every cell along one axis."""
     p, a = np.moveaxis(part, ax, 0), np.moveaxis(a, ax, 0)

@@ -24,6 +24,7 @@
 | `pack_MPa` | rows `[seconds after switch-over, pressure at the gate]`, with `runners` at the nozzle |
 | `pack_pressure_MPa` and `pack_time_s` | instead of `pack_MPa`: a constant pressure for that time after switch-over, then none |
 | `eject_s` | ejection, seconds after the start of injection. Not known: set it long, `last_to_solidify` in the results then gives the cooling time |
+| `friction` | coefficient of friction between plastic and mould, which decides how much a wall can contract before ejection. Without it, that of the material file, or 0.3. Measured on steel: 0.24 to 0.50 for polystyrene, 0.25 to 0.34 for polypropylene, 0.41 to 0.65 for polycarbonate ([source](https://doi.org/10.3390/jmmp10020045)) |
 | `mould_compliance_um_per_MPa` | how much the mould opens under pressure (0 = rigid). Without it the mould is rigid too, and a remark says so |
 | `numerics` | `dt_max` (s), `ramp_s` (time to reach the packing pressure), `eta_max`, `eta_solid` (only for materials without any data for the solid), `elastic` (`warp`, or `jax-fem` for comparison) |
 | `output` | directory for the results |
