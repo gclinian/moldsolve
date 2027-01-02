@@ -32,6 +32,9 @@ FLOW, T_MELT, T_WALL, H_WALL = 7.6e-6, 473.0, 328.0, 3000.0     # m^3/s, K, K, W
 MOULD = 2.3e-13 / THICKNESS                                     # 1/Pa, opening of the mould relative to the thickness, p. 1896
 T_FILLED, T_EJECT, T_ROOM = 1.19, 26.1, 296.0                   # s, s (Fig. 6), K (assumed)
 SENSORS = {"P3": 0.041, "P4": 0.110}                            # m from the entrance, Fig. 3
+SOURCE = {"ps": "zoetelief1996_ps", "pc": "douven1991_pc"}
+# The same mould with polycarbonate: L.F.A. Douven, PhD thesis, TU Eindhoven 1991 (10.6100/IR355198), Table 6.3, case 2, and Fig. 6.32.
+PC = dict(FLOW=9.05e-6, T_MELT=573.0, T_WALL=323.0, T_FILLED=0.87, T_EJECT=26.0)
 
 
 class AsPrinted(Tait):
@@ -80,10 +83,14 @@ def main():
     ap.add_argument("--eos-as-printed", action="store_true", help="equation of state B.8 to the letter, see AsPrinted")
     ap.add_argument("--no-warp", action="store_true", help="skip the elastic step (needs jax-fem)")
     ap.add_argument("--warp-from", metavar="TAG", help="only the elastic step, for the files nowarp_TAG.* of --no-warp")
+    ap.add_argument("--material", choices=("ps", "pc"), default="ps", help="pc: the plate of polycarbonate that Douven moulded in the same mould")
+    ap.add_argument("--no-ageing", action="store_true", help="leave out the relaxation below the transition")
     ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
     ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
-    m = Polymer("ps_678e", beta=a.beta, T_melt=T_MELT)
+    if a.material == "pc":
+        globals().update(PC)
+    m = Polymer({"ps": "ps_678e", "pc": "pc_cd2000"}[a.material], beta=a.beta, T_melt=T_MELT, ageing=not a.no_ageing)
     if a.eos_as_printed or "_printed" in (a.warp_from or ""):
         if a.solver == "warp":
             raise SystemExit("--eos-as-printed needs --solver jax")
@@ -96,7 +103,7 @@ def main():
     g, cavity, gate, x = geometry(a.dx * 1e-3, a.nz, a.entrance * 1e-3)
     give = a.mould * MOULD
     v = m.cross
-    lit = literature("zoetelief1996_ps_pressure.csv")
+    lit = literature(SOURCE[a.material] + "_pressure.csv")
     P1 = lit["P1"]
     hold = lambda t_fill, p_end: lambda t: float(np.interp(T_FILLED + t, np.r_[T_FILLED, P1[0]], np.r_[p_end, P1[1] * 1e6]))          # time counts from the measured end of filling
     probes = [cavity & (np.abs(x - s) == np.abs(x - s).min())[:, None, None] & (np.arange(a.nz) == a.nz - 1) for s in SENSORS.values()]
@@ -104,13 +111,13 @@ def main():
                             device=a.device, log=lambda *s: print(*s, flush=True))
     h = r.history
     out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), **info, "dx_mm": a.dx, "nz": a.nz, "dt_max": a.dt_max, "eta_max": a.eta_max, "entrance_mm": a.entrance,
-           "beta_per_GPa": v[6] * v[4] / (v[5] + T_MELT - v[3]) * 1e9, "mould_factor": a.mould, "eos_as_printed": a.eos_as_printed, "give": give, "worst_eos_mismatch": float(h["eos_mismatch"].max()),
+           "material": a.material, "beta_per_GPa": v[6] * v[4] / (v[5] + T_MELT - v[3]) * 1e9, "mould_factor": a.mould, "eos_as_printed": a.eos_as_printed, "give": give, "worst_eos_mismatch": float(h["eos_mismatch"].max()),
            "time_s": T_FILLED + h["t"], "pressure_MPa": {n: r.probes[:, i] / 1e6 for i, n in enumerate(SENSORS)}, "pressure_error_MPa": {}, "history": h}
-    for n in (*SENSORS, "P3 authors", "P4 authors"):                                # measured, and the calculation of the authors
+    for n in (q for q in (*SENSORS, "P3 authors", "P4 authors") if q in lit):                                # measured, and the calculation of the authors
         d = np.interp(lit[n][0], out["time_s"], out["pressure_MPa"][n[:2]]) - lit[n][1]
         out["pressure_error_MPa"][n] = {"rms": float(np.sqrt((d**2).mean())), "max": float(np.abs(d).max()), "mean": float(d.mean()), "rms_first_5s": float(np.sqrt((d[lit[n][0] <= 5] ** 2).mean()))}
-    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}" + ("" if a.beta is None else f"_beta{a.beta:g}") + (f"_mould{a.mould:g}" if a.mould != 1 else "") + (f"_max{a.eta_max:.0e}" if a.eta_max != 1e8 else "") + (f"_w{a.entrance:g}" if a.entrance != 6 else "") + ("_printed" if a.eos_as_printed else "") + ("_jax" if a.solver == "jax" else "")
-    fields = dict(cavity=cavity, x=x, spacing=g[:3], sym=g.sym, T=r.T, p=r.p, mass=r.mass, void=r.void, stress_in_mould=r.stress, slack=r.slack, p_freeze=r.p_freeze, t_freeze=r.t_freeze)
+    tag = ("pc_" if a.material == "pc" else "") + f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}" + ("" if a.beta is None else f"_beta{a.beta:g}") + (f"_mould{a.mould:g}" if a.mould != 1 else "") + (f"_max{a.eta_max:.0e}" if a.eta_max != 1e8 else "") + (f"_w{a.entrance:g}" if a.entrance != 6 else "") + ("_printed" if a.eos_as_printed else "") + ("_noageing" if a.no_ageing else "") + ("_jax" if a.solver == "jax" else "")
+    fields = dict(cavity=cavity, x=x, spacing=g[:3], sym=g.sym, T=r.T, p=r.p, mass=r.mass, void=r.void, stress_in_mould=r.stress, slack=r.slack, p_freeze=r.p_freeze, t_freeze=r.t_freeze, **({} if r.modulus is None else {"modulus": r.modulus}))
     if a.no_warp or r.status != "ok":
         save("nowarp_" + tag, out, fields)
     else:
@@ -120,7 +127,7 @@ def main():
 def finish(tag, out, d, g, eos, glass):
     from moldsolve.warpage import release
     t0, cavity = time.time(), d["cavity"]
-    w = release(cavity, g, PackResult(d["T"], d["p"], d["mass"], d["p_freeze"], d["t_freeze"], void=d["void"], stress=d["stress_in_mould"], slack=d["slack"] if "slack" in d else None), eos, glass, T_ROOM, give=out["give"])
+    w = release(cavity, g, PackResult(d["T"], d["p"], d["mass"], d["p_freeze"], d["t_freeze"], void=d["void"], stress=d["stress_in_mould"], slack=d.get("slack"), modulus=d.get("modulus")), eos, glass, T_ROOM, give=out["give"])
     s = np.full((*cavity.shape, 3, 3), np.nan)
     s[cavity] = w.stress
     x, z = d["x"], (np.arange(cavity.shape[2]) + 0.5) / cavity.shape[2]
@@ -128,7 +135,7 @@ def finish(tag, out, d, g, eos, glass):
     mid = slice(0, max(1, round(0.005 / g.dy)))                                     # the middle 10 mm of the width
     out["wall_s"]["warp"] = time.time() - t0
     out["stress_MPa"] = {"z": z, **{f"{n}_{c}": np.nanmean(s[near(v), mid, :, i, i], 0) / 1e6 for n, v in (("x41", 0.041), ("x57", 0.0575), ("x75", 0.075), ("x110", 0.110)) for i, c in ((0, "xx"), (1, "yy"))}}
-    m = literature("zoetelief1996_ps_stress.csv")["measured"][:, ::-1]
+    m = literature(SOURCE[out.get("material", "ps")] + "_stress.csv")["measured"][:, ::-1]
     e = np.interp(m[0], z, out["stress_MPa"]["x57_xx"]) - m[1]
     out["stress_error_MPa"] = {"rms": float(np.sqrt((e**2).mean())), "rms_inside_0.95": float(np.sqrt((e[m[0] < 0.95] ** 2).mean()))}
     plate = (w.nodes[:, 2] < 1e-9) & (w.nodes[:, 0] > 0.04)

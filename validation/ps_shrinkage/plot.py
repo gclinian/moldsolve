@@ -28,7 +28,7 @@ def table(dx, nz, dt):
     out = {}
     for p in HERE.glob("results_*.json"):
         r = json.loads(p.read_text())
-        if (r["dx_mm"], r["nz"], r["dt_max"], r["h_wall"]) == (dx, nz, dt, 3000.0):
+        if (r["dx_mm"], r["nz"], r["dt_max"], r["h_wall"]) == (dx, nz, dt, 3000.0) and r["ageing"] and r["stored_s"] == 2 * 86400.0:
             out.setdefault((r["gate_mm"], r["mould_m_per_Pa"], None if r["held"] else r["friction"]), {})[r["varied"], r["condition"][r["varied"]]] = r
     return out
 

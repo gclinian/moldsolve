@@ -1,0 +1,30 @@
+# R. Wimberger-Friedl, PhD thesis, TU Eindhoven 1991, 10.6100/IR364279 (open), Fig. 17 p. 116: stress in a polycarbonate disc (Makrolon CD 2000, 2 mm) quenched from 160 C in water of 23 C, no mould.
+# Read from the figure at 130 dpi; reading error about 0.15 MPa and 0.01. The figure shows birefringence; 1e-4 is 1 MPa with the coefficient of the author, 0.1 1/GPa.
+# sectioning: birefringence that disappears when a slice is cut short; the author says the curve is out of balance, by up to 10 %. layer removal: 4th-degree polynomial, curvature read within 10 min after milling.
+# author: elastic calculation with a surface at the temperature of the bath. Narrow strips, one axis of stress. Samples younger than a week.
+series,z_over_half_thickness,stress_MPa
+sectioning,0.00,5.0
+sectioning,0.195,4.3
+sectioning,0.395,2.85
+sectioning,0.505,2.0
+sectioning,0.60,1.1
+sectioning,0.69,0.0
+sectioning,0.81,-2.5
+sectioning,0.91,-6.2
+sectioning,0.957,-8.7
+sectioning,1.00,-8.0
+layer removal,0.00,2.6
+layer removal,0.19,2.6
+layer removal,0.54,1.9
+layer removal,0.63,1.0
+layer removal,0.73,-0.6
+layer removal,0.81,-3.2
+layer removal,0.91,-7.0
+layer removal,0.96,-9.5
+layer removal,1.00,-12.4
+author,0.00,7.65
+author,0.35,5.5
+author,0.50,3.2
+author,0.62,0.0
+author,0.84,-8.2
+author,1.00,-13.85

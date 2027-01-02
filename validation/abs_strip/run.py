@@ -7,7 +7,7 @@ Compared: the pressures P2 and P3, the in-plane stress across the thickness, the
     python validation/abs_strip/run.py [--dx 5 --nz 50] [--mould 2]
 
 The printed flow rate, 1.2e-5 m^3/s, would need 4.7 s to fill the strip, but P3 rises after 1.0 s and the filling peak of P1 is at 1.17 s. Four times as much fits both, so the
-printed value probably belongs to a quarter of the strip. --mould 2 is the reading of the mould compliance found for specimen A (m4), taken over unchanged.
+printed value probably belongs to a quarter of the strip. --mould 2 is the reading of the mould compliance found for specimen A, taken over unchanged.
 """
 import argparse
 import csv
@@ -47,10 +47,11 @@ def main():
     ap.add_argument("--dt-max", type=float, default=0.1)
     ap.add_argument("--mould", type=float, default=2.0, help="factor on the opening of the mould: 1 = as printed")
     ap.add_argument("--flow", type=float, default=FLOW)
+    ap.add_argument("--no-ageing", action="store_true", help="leave out the relaxation below the transition")
     ap.add_argument("--solver", choices=("warp", "jax"), default="warp", help="jax: the older solver, for comparison")
     ap.add_argument("--device", help="of the Warp solver: cpu, cuda:0")
     a = ap.parse_args()
-    m = Polymer("abs_novodur_p2x")
+    m = Polymer("abs_novodur_p2x", ageing=not a.no_ageing)
     nx, ny = round(LENGTH / a.dx * 1e3), round(WIDTH / 2 / a.dx * 1e3)
     g = Spacing(LENGTH / nx, WIDTH / 2 / ny, THICKNESS / a.nz, (False, False, True, False, False, False))       # half the width
     cavity, gate = np.ones((nx, ny, a.nz), bool), np.zeros((nx, ny, a.nz), bool)
@@ -91,7 +92,7 @@ def main():
     out["milled_curvature_per_m"] = {"z": grid[keep], "low side milled": low[keep], "high side milled": high[keep]}
     wide = near_middle
     out["shrinkage_percent"] = {"length": float(-100 * np.polyfit(n[wide, 0], u[wide, 0], 1)[0]), "width": float(-100 * np.polyfit(n[wide, 1], u[wide, 1], 1)[0])}
-    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}_mould{a.mould:g}" + (f"_flow{a.flow:g}" if a.flow != FLOW else "") + ("_jax" if a.solver == "jax" else "")
+    tag = f"dx{a.dx:g}_nz{a.nz}_dt{a.dt_max:g}_mould{a.mould:g}" + (f"_flow{a.flow:g}" if a.flow != FLOW else "") + ("_noageing" if a.no_ageing else "") + ("_jax" if a.solver == "jax" else "")
     np.savez_compressed(HERE / f"{tag}.npz", T=r.T, p=r.p, stress=s, t_freeze=r.t_freeze, p_freeze=r.p_freeze)
     write_json(HERE / f"results_{tag}.json", out)
     show = {k: v for k, v in out.items() if k not in ("provenance", "time_s", "pressure_MPa", "stress_MPa", "milled_curvature_per_m")}

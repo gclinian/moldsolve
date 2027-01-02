@@ -104,6 +104,8 @@ CASE = _object("One injection-moulding run. Lengths in mm, temperatures in C, pr
     "h_wall": {"type": ["number", "array"], "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "exclusiveMinimum": 0, "default": REQUIRED,
                "description": "heat transfer between plastic and mould, W/m2K: one value, or rows [MPa, W/m2K]"},
     "room_C": _number("room temperature, at which shrinkage and warpage are given", 23.0),
+    "stored_h": _number("hours between ejection and the moment for which shape and residual stress are given. The part cools in still air and its stress relaxes meanwhile, quickly at first and ever more slowly; "
+                        "counts only for plastics with data for it (ageing_T1 and ageing_T10 in the material file)", 24.0, minimum=0),
     "wall_regions": _listed("parts of the wall with a temperature of their own, e.g. a hot runner", _object("region with its temperature", REGION | {"wall_C": _number("temperature there", REQUIRED)}), []),
     "inserts": _listed("metal parts that are moulded in", INSERT, []),
     "flow_cm3_s": {"type": ["number", "array"], "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "exclusiveMinimum": 0, "default": None,
@@ -171,7 +173,7 @@ RESULTS = {             # name in the summary: (unit, meaning)
     "contraction_in_mould_percent": ("%", "how much of the shrinkage along x, y and z took place inside the mould, mean over the part; the rest comes at ejection. 0 along an axis if steel holds the part there (a core, a pin, a rib at either end) or friction does. Only for plastics with data of their glass"),
     "warpage_max_um": ("um", "largest distance from the uniformly shrunk shape, after the best rigid motion"),
     "warpage_rms_um": ("um", "the same, root mean square"),
-    "residual_stress_mises_max_MPa": ("MPa", "highest in any cell. At sharp corners and at inserts it grows with finer cells and has no limit: compare runs with the same cells, or a mean over a region. Calculated residual stresses were 1.3 to 2.4 times the measured ones in two experiments"),
+    "residual_stress_mises_max_MPa": ("MPa", "highest in any cell. At sharp corners and at inserts it grows with finer cells and has no limit: compare runs with the same cells, or a mean over a region. The largest compression was 0.9 to 1.6 times the measured one in three moulded plates"),
     "residual_stress_mises_mean_MPa": ("MPa", "mean over the part. Much less sensitive than the highest value, which sits in a few cells that set last or at a corner: better for comparing runs"),
     "inserts": ("", "for each insert its volume and mass (whole part), its mean temperature at ejection, and the highest temperature that its surface reached"),
     "walls": ("", "how flat walls normal to an axis are bent after shrinkage is taken out, the most bent first, at most 8. bow_um: how far the middle stands out against the ends, along each other axis; tilt_um: from its low to its high end. Plus is towards the positive direction of normal_to"),

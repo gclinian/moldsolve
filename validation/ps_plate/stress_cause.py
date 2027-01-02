@@ -1,6 +1,6 @@
 """Why is the measured residual stress of the plates of Zoetelief et al. (1996) smaller than calculated? One-dimensional checks with the MEASURED cavity pressure as input.
 
-    python validation/ps_plate/stress_cause.py          # half a minute, writes stress_cause.json
+    python validation/ps_plate/stress_cause.py          # a minute, writes stress_cause.json
 
 Compared is the curvature of a milled bar, not the stress: the stress is a derivative of the curvature after a polynomial fit, the curvature is what was measured. For specimen A only the
 stress is printed, so its curvature is put together from that.
@@ -57,8 +57,8 @@ def main():
     x, _, high = layer_removal(*seen["measured"], 2e-3, E, nu)
     measured = {"PS": [float(np.interp(d, x, high)) for d in DEPTHS],
                 "ABS": [float(np.mean([np.interp(-d, *k[f"{c} low"]) for c in "xy"] + [np.interp(d, *k[f"{c} high"]) for c in "xy"])) for d in DEPTHS]}
-    trials = {"base": {}, "relaxation does not shift with pressure (as the authors)": {"glass": {"s": 0.0}}, "relaxation 10 K lower": None, "relaxation 10 K higher": None,
-              "stored for 12 days": {"storage": 1e6}, "wall film 1000 W/m2/K": {"h_wall": 1000.0}, "pressure x 0.5": {"scale": 0.5}, "finer (200 layers, half the step)": {"n": 200, "dt": 0.01}}
+    trials = {"base": {}, "as the authors: pressure does not shift the relaxation, none below the transition": {"glass": {"s": 0.0, "ageing": None}}, "relaxation 10 K lower": None, "relaxation 10 K higher": None,
+              "no relaxation below the transition (as up to version 0.2.0)": {"glass": {"ageing": None}}, "stored for 1 hour": {"storage": 3600.0}, "stored for 12 days": {"storage": 1e6}, "wall film 1000 W/m2/K": {"h_wall": 1000.0}, "pressure x 0.5": {"scale": 0.5}, "finer (200 layers, half the step)": {"n": 200, "dt": 0.01}}
     out = {"provenance": provenance(seed=None, source="simulation, compared with published measurements"), "depths_z_over_half_thickness": DEPTHS, "measured_curvature_per_m": measured, "runs": {}}
     for name, s in (("PS", ps), ("ABS", abs_)):
         print(name, "measured curvature", np.round(measured[name], 3))
@@ -69,7 +69,7 @@ def main():
             ratio = [a / b for a, b in zip(r["milled"], measured[name])]
             out["runs"][f"{name}: {t}"] = {"stress_min_MPa": float(q.min()), "at_z": float(abs(z[q.argmin()])), "core_MPa": float(np.interp(0, z, q)), "surface_MPa": float(q[-1]), "bow_per_m": r["curvature_per_m"],
                                           "milled_curvature_per_m": r["milled"], "calculated_over_measured": ratio}
-            print(f"  {t:58s} min {q.min():6.2f} at {abs(z[q.argmin()]):.2f}  core {np.interp(0, z, q):5.2f}  calculated/measured curvature", np.round(ratio, 2), flush=True)
+            print(f"  {t:81s} min {q.min():6.2f} at {abs(z[q.argmin()]):.2f}  core {np.interp(0, z, q):5.2f}  calculated/measured curvature", np.round(ratio, 2), flush=True)
     write_json(HERE / "stress_cause.json", out)
 
 

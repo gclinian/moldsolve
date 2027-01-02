@@ -52,10 +52,12 @@ def cross_7(n, tau_star, H, T0, c1, c2, s, eta_max=1e8):
 
 
 def viscosity_from_yaml(doc: dict, eta_max: float = 1e8):
-    """The viscosity law that the material file has data for: cross_7 (cross_H ...) or cross_exp (cross_B ...)."""
+    """The viscosity law that the material file has data for: cross_7 (cross_H ... or cross_D1 ...) or cross_exp (cross_B ...)."""
     v = lambda *names: [value(doc, "cross_" + n) for n in names]
     if "cross_H" in doc["params"]:
         return cross_7(*v("n", "tau", "H", "T0", "c1", "c2", "s"), eta_max=eta_max)
+    if "cross_D1" in doc["params"]:                                                     # the same law in the form of data sheets
+        return cross_7(*v("n", "tau", "D1", "D2", "A1", "A2"), value(doc, "cross_D3") if "cross_D3" in doc["params"] else 0.0, eta_max=eta_max)
     if "cross_B" in doc["params"]:
         return cross_exp(*v("n", "tau", "B", "Tb"), eta_max=eta_max)
     raise KeyError(f"{doc['name']}: no viscosity data (cross_...) in the material file")

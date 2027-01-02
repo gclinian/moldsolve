@@ -641,7 +641,9 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
         remarks.append("the material file has neither relaxation data nor E and nu: solidified plastic is a very viscous fluid in the mould, and warpage is not calculated")
     elif "glass" not in doc and not fibres:
         remarks.append("the material file has no relaxation data: the plastic is elastic from the moment it sets, so stress that would relax just below that temperature stays in")
-    if glass is None or ("glass" not in doc and not fibres):
+    elif not fibres and not glass.ageing:
+        remarks.append("the material file has no data for relaxation below the transition (ageing_T1, ageing_T10): residual stress is calculated without it, which gives up to twice as much")
+    if glass is None or not fibres and not getattr(glass, "ageing", None):
         log("  note:", remarks[-1])
     k, cp = thermal(doc, eos.b5)
     T_melt, T_room = c["melt_C"] + C0, c["room_C"] + C0
@@ -761,7 +763,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
         loose = shape.columns(cavity, g, F.num.unpack(np.logical_or.reduce(F.gates)))
     P = Packing(F, eos, cp, glass=glass, thin=shape.across_wall(cavity, g) if glass else None, loose=loose, friction=friction, give=float(give), eta_solid=num["eta_solid"], cap_solid=num["eta_max"])
     valve = lambda t: np.logical_or.reduce([a & o for a, o in zip(F.gates, open_at(t_fill + t, 1.0))])
-    pr = P.run(lambda t: hold(late + t), gate=valve, valves=lambda t: open_at(t_fill + t, 1.0), t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], 
+    pr = P.run(lambda t: hold(late + t), gate=valve, valves=lambda t: open_at(t_fill + t, 1.0), t_end=c["eject_s"] - t_fill, T_wall=(lambda t: wall(t_fill + t)) if callable(wall) else wall, dt_max=num["dt_max"], store=(3600 * c["stored_h"], T_room) if c["stored_h"] else None,
                progress=lambda s, d: log(now(s, t_fill + d["t"], d) + f"highest {d['p_max'] / 1e6:.3g} MPa  solid {d['solid']:.1%}"))
     t2, h = time.time(), pr.history
     if pr.status != "ok":
@@ -812,7 +814,7 @@ def run(path, *, cell=None, change=None, warp=True, output=None, device=None, th
         cells["mould_surface_C"][cycle.skin] = cycle.at_skin.mean(0) - C0
     write()
     out["wall_time_s"] = {"mould": t_mould - t0, "fill": t1 - t_mould, "pack": t2 - t1}
-    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | (dict(crystallised=pr.crystallised) if crystals else {}) | (dict(fibres=turned) if fibres else {}) | (dict(inserts=v.inserts, insert_T=F.inserts.box()) if c["inserts"] else {})
+    state = dict(part=part, origin=v.origin, spacing=g[:3], sym=g.sym, T=pr.T, p=pr.p, mass=pr.mass, p_freeze=pr.p_freeze, give=float(give)) | ({} if glass is None else dict(void=pr.void, stress=pr.stress, slack=pr.slack)) | ({} if pr.modulus is None else dict(modulus=pr.modulus, stored_h=c["stored_h"])) | (dict(crystallised=pr.crystallised) if crystals else {}) | (dict(fibres=turned) if fibres else {}) | (dict(inserts=v.inserts, insert_T=F.inserts.box()) if c["inserts"] else {})
     if warp and glass is not None:
         view |= {"part": part, "warped": _eject(c, doc, state, out, log, dev)}
     elif glass is not None:
@@ -845,7 +847,9 @@ def _eject(c, doc, state, out, log, dev):
     how = c["numerics"]["elastic"]
     log("ejection and warpage")
     t0, g, part, T_room, eos = time.time(), Spacing(*(float(h) for h in state["spacing"]), tuple(bool(b) for b in state["sym"])), state["part"], c["room_C"] + 273.15, tait_from_yaml(doc)
-    packed = PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised"))
+    packed = PackResult(state["T"], state["p"], state["mass"], state["p_freeze"], None, void=state["void"], stress=state["stress"], slack=state.get("slack"), crystallised=state.get("crystallised"), modulus=state.get("modulus"))
+    if "stored_h" in state and float(state["stored_h"]) != c["stored_h"]:
+        raise ValueError(f"stored_h counts in the packing step: this run was made with {float(state['stored_h']):g}. Calculate it again with the new value")
     held = None
     if "inserts" in state:
         from .insert import metal

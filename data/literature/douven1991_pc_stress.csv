@@ -1,0 +1,22 @@
+# L.F.A. Douven, PhD thesis, TU Eindhoven 1991, 10.6100/IR355198 (open), Fig. 6.33 p. 113 (PC Makrolon CD 2000, case 2): in-plane residual stress after ejection. Read from the figure at 260 dpi; reading error about 0.15 MPa and 0.005.
+# measured: layer removal by milling. authors: the viscoelastic calculation of the author, integration point 1. The time between moulding and measuring is not given.
+series,z_over_half_thickness,stress_MPa
+measured,0.00,2.1
+measured,0.32,1.9
+measured,0.70,-2.1
+measured,0.83,-6.0
+measured,0.87,-5.0
+measured,0.912,-3.6
+measured,0.94,-2.7
+measured,0.966,-1.5
+measured,1.00,0.0
+authors,0.00,6.7
+authors,0.20,5.9
+authors,0.42,3.6
+authors,0.50,1.8
+authors,0.60,-1.9
+authors,0.75,-10.3
+authors,0.845,-14.4
+authors,0.90,-12.1
+authors,0.95,5.0
+authors,1.00,5.9

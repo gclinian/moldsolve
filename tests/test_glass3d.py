@@ -35,6 +35,7 @@ def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0
     T, rho = np.full(nz, T0), 1 / v(p0, np.full(nz, T0)) * (1 + give * p0)
     G, tau = np.array(glass.G)[:, None], np.array(glass.tau)[:, None]
     e, s, p, sig = np.full(nz, give * p0), np.zeros((len(glass.G), nz)), np.full(nz, p0), -p0      # e: strain in z since the cavity was undeformed
+    born = np.full(nz, np.inf)                              # when each point has set
     out, short = [], 0.0                                    # short: strain in the plane, the same along x and y
     for a, b in zip(times[:-1], times[1:]):
         dt, d, K = b - a, dz * (1 + e), np.zeros((nz, nz))      # d: how thick the points are now
@@ -43,7 +44,13 @@ def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0
         wall = 1 / (d[-1] / 2 / k + 1 / h)
         K[-1, -1] += wall
         T = np.linalg.solve(np.diag(rho * cp * dz / dt) + K, rho * cp * dz / dt * T + np.eye(nz)[-1] * (T_wall(b) if callable(T_wall) else T_wall) * wall)
-        x = dt / (tau * np.exp(np.asarray(glass.log_a(T, p))))
+        u = dt / np.exp(np.asarray(glass.log_a(T, p)))
+        if glass.ageing:                                    # Struik: relaxation time = age / Z, and the age is counted from when a stress lasts for 0.1 s
+            one, decade, least, beat = glass.ageing
+            old = np.isfinite(born)
+            z, age = np.maximum(least, 10 ** ((T - one) / decade)), np.where(old, a - np.where(old, born, 0.0), 0.0) + 0.1
+            u = np.where(old, np.maximum(u, beat * z * np.log((age + dt) / age)), u)
+        x = u / tau
         left, eff = np.exp(-x), G * dt * -np.expm1(-x) / x
         stiff = eff.sum(0) + eta
 
@@ -74,6 +81,7 @@ def reference(nz, eos, glass, times, *, T0=473.0, T_wall=328.0, p0=8e7, h=3000.0
                 sig, y, p, pull = closed(now)
         dvdT = (v(p, T + 0.01) - v(p, T - 0.01)) / 0.02
         T = T + T * dvdT / cp * (np.maximum(p, 0) - np.maximum(before, 0))      # falling pressure cools the melt
+        born = np.where(T < np.maximum(np.asarray(eos.T_solid(np.maximum(p, 0))), np.asarray(glass.T_set(p))), np.minimum(born, b), np.inf)
         s, e, short = left * s + 2 * eff * (2 / 3) * (np.log((1 + y) / (1 + e)) - now + short) / dt, y, now
         out.append(sig)
     at, cell = np.cumsum(dz * (1 + e)) - dz * (1 + e) / 2, (np.arange(nz) + 0.5) * dz * (1 + e.mean())     # where the points are now, and the cells of a fixed grid
@@ -110,19 +118,19 @@ def test_solid_comes_off_the_wall(pack):
     assert (slack > 5e-4).all() and np.allclose(r.slack[0, 0, :, 0, 0], 0)          # every layer takes part, and only across the wall
 
 
-def strip(device, friction, nx=3, gate=False, p0=4e7, nz=12, dx=5e-3, t_end=20.0):
+def strip(device, friction, nx=3, gate=False, p0=4e7, nz=12, dx=5e-3, t_end=20.0, dt=0.1):
     """A corner of a plate with planes of symmetry through its middle, which can contract in the mould."""
     from moldsolve.core.pack import pack
     g = Spacing(dx, dx, H / 2 / nz, (not gate, False, True, False, True, False))
     cav, at = np.ones((nx, 3, nz), bool), np.zeros((nx, 3, nz), bool)
     at[0] = gate
-    return g, pack(cav, at, cav * 1.0, np.full(cav.shape, 473.0), np.full(cav.shape, p0), g, newtonian(1e3), PS, lambda t: None, T_melt=473.0, T_wall=328.0, k=0.16, cp=1900.0, glass=GLASS, h_wall=3000.0, t_end=t_end, dt0=1e-3, dt_max=0.1,
+    return g, pack(cav, at, cav * 1.0, np.full(cav.shape, 473.0), np.full(cav.shape, p0), g, newtonian(1e3), PS, lambda t: None, T_melt=473.0, T_wall=328.0, k=0.16, cp=1900.0, glass=GLASS, h_wall=3000.0, t_end=t_end, dt0=1e-3, dt_max=dt,
                    growth=1.1, tol=1e-5, friction=friction, device=device)
 
 
 def test_plate_slides_in_the_mould(device):
     """Without friction a plate gets shorter as soon as its skin would pull at its ends: against the one-dimensional calculation."""
-    g, r = strip(device, 0.0, dx=20e-3)                                                       # wide cells: little melt flows to the cold edge
+    g, r = strip(device, 0.0, dx=50e-3, dt=0.05)                                                       # wide cells: little melt flows to the cold edge
     T, p, sxx, sig, short = reference(12, PS, GLASS, np.concatenate([[0], r.history["t"]]), p0=4e7, slides=True)
     plane, want, drawn = r.stress[0, 0, :, 0, 0] - r.p[0, 0], sxx - p, r.drawn[0, 0, 0]
     print(f"shorter by {100 * drawn[0]:.4f} and {100 * drawn[1]:.4f} %, 1-D {-100 * short:.4f} % | in-plane stress from centre to wall (MPa)", (plane[::3] / 1e6).round(2), "1-D", (want[::3] / 1e6).round(2))
@@ -189,10 +197,15 @@ def test_rod_and_block_come_off_the_wall(pack):
     rod = go((3, 1, 3), Spacing(w / 3, 1e-3, w / 3, (True, False, True, True, True, False)))
     total = (rod.stress - rod.p[..., None, None] * np.eye(3))[:, 0]
     G, tau, rho, n = np.array(GLASS.G), np.array(GLASS.tau), 1 / float(PS.v(0.0, T0)), 600
-    v, dt, T, e, s = lambda p, T: float(PS.v(p, T)), t_end / n, T0, 0.0, np.zeros(len(GLASS.G))         # e: strain on both sides, s: deviator along the rod, by mode
+    v, dt, T, e, s, age = lambda p, T: float(PS.v(p, T)), t_end / n, T0, 0.0, np.zeros(len(GLASS.G)), None         # e: strain on both sides, s: deviator along the rod, by mode, age: s since it has set
     for _ in range(n):
         T += dt * 2 * (T_wall - T) / (w * rho * 1900.0 * (1 / h_wall + w / 3 / 0.16))
-        x = dt / (tau * math.exp(float(GLASS.log_a(T))))
+        u = dt / math.exp(float(GLASS.log_a(T)))
+        if age is not None:
+            u, age = max(u, GLASS.ageing.beat * 10 ** ((T - 340.15) / 25.0) * math.log((age + dt + 0.1) / (age + 0.1))), age + dt
+        elif T < float(PS.T_solid(0.0)):
+            age = 0.0
+        x = u / tau
         left, eff = np.exp(-x), G * -np.expm1(-x) / x
         f = lambda new: (1 + new) ** 2 / v(-0.5 * ((left * s).sum() - 4 / 3 * eff.sum() * (new - e)), T) - rho
         a, b = e - 1e-3, e - 1.1e-3
@@ -255,6 +268,57 @@ def test_temperature_where_stress_lasts():
     p = np.array([0.0, 4e7, 8e7])
     assert (PS.T_t(p) > GLASS.T_set(p)).all() and (ABS.T_t(p) < GLASS_ABS.T_set(p)).all()          # which of the two comes first depends on the data
     assert float(Glass((1e9,), (1e30,), 300.0, 10.0, 50.0, 0.0).T_set()) == math.inf               # it never flows
+
+
+def test_glass_relaxes_more_slowly_with_age():
+    """Struik's law for a glass that ages while its stress relaxes, sigma = sigma_0 exp(-(Z ln(1 + t / age))^(1/3)) (eq. 185 of the thesis), from the spectra of the material files and his table of temperatures."""
+    for glass, name, one, ten in ((GLASS, "polystyrene", 67.0, 42.0), (GLASS_ABS, "SAN", 82.0, 59.0)):
+        G, tau = np.array(glass.G), np.array(glass.tau)
+        assert np.allclose(glass.ageing.Z(np.array([one, ten, -50.0]) + 273.15), [1.0, 0.1, 0.01])
+        worst = []
+        for C, age in ((23.0, 1.0), (23.0, 3600.0), (ten, 10.0)):             # a glass much older than that relaxes faster near its transition, by its shift with temperature
+            Z, left, t = float(glass.ageing.Z(C + 273.15)), np.ones(len(G)), np.concatenate([[0.0], np.logspace(-2, 3, 60) * age])
+            seen = []
+            for a, b in zip(t[:-1], t[1:]):
+                left = left * np.asarray(glass.step(C + 273.15, 0.0, b - a, age - 0.1 + a)[0])
+                seen.append((G * left).sum() / G.sum())
+            worst.append(np.abs(np.array(seen) - np.exp(-np.cbrt(Z * np.log1p(t[1:] / age)))).max())
+            assert np.all(np.diff(seen) < 0)
+        print(name, "largest difference from Struik's curve, as a share of the first stress:", np.round(worst, 3), "| left after 1000 times its age at 23 C:", round(seen[-1], 3))
+        assert max(worst) < 0.1                                 # the spectrum has one mode per one or two decades
+        assert np.asarray(glass.step(296.0, 0.0, 1e6)[0])[-1] > 0.9999 and np.asarray(glass.step(296.0, 0.0, 1e6, np.inf)[0])[-1] > 0.9999        # without an age nothing relaxes there
+
+
+def test_storage(device):
+    """A block that is as cold as the room at ejection: what is left of its stress and stiffness follows from its age and the time of storage alone; and a warm one relaxes more."""
+    from moldsolve.core.pack import pack
+    g, cav = Spacing(1e-3, 1e-3, 2e-4, (True, True, True, True, True, False)), np.ones((1, 1, 6), bool)
+    go = lambda T, **k: pack(cav, np.zeros_like(cav), cav * 1.0, np.full(cav.shape, T), np.full(cav.shape, 2e7), g, newtonian(1e3), PS, lambda t: None, T_melt=T, T_wall=T, k=0.16, cp=1800.0, glass=GLASS, t_end=10.0, dt_max=0.5, device=device, **k)
+    room, day = 296.0, 86400.0
+    now, later, warm = go(room), go(room, store=(day, room)), go(333.0, store=(day, room))
+    G, tau = np.array(GLASS.G), np.array(GLASS.tau)
+    exact = (G * np.exp(-GLASS.ageing.beat * float(GLASS.ageing.Z(room)) * math.log((10.1 + day) / 10.1) / tau)).sum()
+    print("modulus left after a day (MPa)", later.modulus.ravel()[:2] / 1e6, "exact", exact / 1e6, "of", G.sum() / 1e6, "| ejected at 60 C", warm.modulus.ravel()[:2] / 1e6)
+    assert now.modulus is None and np.allclose(later.modulus, exact, rtol=2e-3) and np.allclose(later.T, now.T)
+    assert np.abs(later.stress).max() < np.abs(now.stress).max() and warm.modulus.max() < 0.8 * exact
+    assert go(room, store=(day, room)).stress == pytest.approx(later.stress)
+
+
+def test_release_with_less_stiffness_left(device):
+    """The strain at ejection meets the modulus that storage has left: the same as a glass with that modulus."""
+    from moldsolve.results import PackResult
+    from moldsolve.warpage import release
+    part, g, z = np.ones((8, 6, 6), bool), Spacing(1e-3, 1e-3, 4e-4, (False,) * 6), np.arange(6)
+    zero, one = np.zeros(part.shape), Glass((1e9,), (1.0,), 300.0, 10.0, 50.0, 0.0)
+    eos = Linear(1e-3, 1 / 3e9, 0.0, 300.0)
+    packed = PackResult(zero + 300.0, zero, g.vol / 1e-3 * (1 + 0.003 * (z - 2.5) ** 2 * np.ones(part.shape)), zero, zero, void=zero, stress=np.zeros((*part.shape, 3, 3)), slack=0.002 * np.ones((*part.shape, 1, 1)) * np.diag([0.0, 0.0, 1.0]))
+    a = release(part, g, packed, eos, one._replace(G=(4e8,)), 300.0, device=device)
+    packed.modulus = zero + 4e8
+    b = release(part, g, packed, eos, one, 300.0, device=device)
+    packed.modulus = None
+    c = release(part, g, packed, eos, one, 300.0, device=device)
+    print("largest stress (MPa)", np.abs(a.stress).max() / 1e6, np.abs(b.stress).max() / 1e6, "| at full stiffness", np.abs(c.stress).max() / 1e6)
+    assert np.allclose(a.stress, b.stress, atol=0.01 * np.abs(a.stress).max()) and np.abs(c.stress).max() > 1.5 * np.abs(a.stress).max()
 
 
 def test_melt_modes_in_the_glass_are_refused(pack):

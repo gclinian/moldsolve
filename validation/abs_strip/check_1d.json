@@ -1,6 +1,6 @@
 {
   "provenance": {
-    "git_commit": "cd7f59ede9afa6308d658de6ba24c37bc76de16c",
+    "git_commit": "536cbaa70e982fcecb5e10b723889007bc8ed93e",
     "git_dirty": true,
     "python": "3.12.3",
     "packages": {
@@ -18,31 +18,29 @@
       "botorch": "0.19.0",
       "pymoo": "0.6.2.1"
     },
-    "devices": [
-      "cpu"
-    ],
+    "devices": [],
     "seed": null,
     "source": "simulation"
   },
   "3-D": {
-    "min_low_MPa": -11.469544524720986,
-    "min_high_MPa": -10.865793386633767,
-    "core_MPa": 4.751630463067439
+    "min_low_MPa": -7.069682586353676,
+    "min_high_MPa": -6.7053781047813725,
+    "core_MPa": 3.624453644613309
   },
   "1-D, pressure of the 3-D run": {
-    "min_low_MPa": -11.240906479608638,
-    "min_high_MPa": -10.798290912439361,
-    "core_MPa": 4.624253234257715
+    "min_low_MPa": -7.837417041001778,
+    "min_high_MPa": -7.543112631226405,
+    "core_MPa": 3.782122288972404
   },
   "1-D, measured pressure": {
-    "min_low_MPa": -10.906562533121415,
-    "min_high_MPa": -10.72672917531619,
-    "core_MPa": 3.5956763687857896
+    "min_low_MPa": -7.686325327782406,
+    "min_high_MPa": -7.535659016771972,
+    "core_MPa": 2.9276464569888536
   },
   "1-D, pressure of the 3-D run, p-v-T transition 11.7 K higher": {
-    "min_low_MPa": -11.157304438085184,
-    "min_high_MPa": -10.677390350939751,
-    "core_MPa": 4.520636093879414
+    "min_low_MPa": -7.51902006540815,
+    "min_high_MPa": -7.215337820326682,
+    "core_MPa": 3.62771907076395
   },
-  "largest_difference_MPa": 0.7394376231486959
+  "largest_difference_MPa": 1.479566161014061
 }

@@ -24,6 +24,7 @@
 | `pack_MPa` | rows `[seconds after switch-over, pressure at the gate]`, with `runners` at the nozzle |
 | `pack_pressure_MPa` and `pack_time_s` | instead of `pack_MPa`: a constant pressure for that time after switch-over, then none |
 | `eject_s` | ejection, seconds after the start of injection. Not known: set it long, `last_to_solidify` in the results then gives the cooling time |
+| `stored_h` | hours between ejection and the moment for which shape and residual stress are given, 24 if not given. The part cools in still air and its stress relaxes meanwhile, quickly at first and ever more slowly. Counts only for materials with ageing data |
 | `friction` | coefficient of friction between plastic and mould, which decides how much a wall can contract before ejection. Without it, that of the material file, or 0.3. Measured on steel: 0.24 to 0.50 for polystyrene, 0.25 to 0.34 for polypropylene, 0.41 to 0.65 for polycarbonate ([source](https://doi.org/10.3390/jmmp10020045)) |
 | `mould_compliance_um_per_MPa` | how much the mould opens under pressure (0 = rigid). Without it the mould is rigid too, and a remark says so |
 | `numerics` | `dt_max` (s), `ramp_s` (time to reach the packing pressure), `eta_max`, `eta_solid` (only for materials without any data for the solid), `elastic` (`warp`, or `jax-fem` for comparison) |
@@ -151,11 +152,11 @@ Every value is a number in SI units, or `{value: ..., unit: ..., source: ..., lo
 | Viscosity, one of | Cross-WLF as in data sheets: `cross_n`, `cross_tau`, `cross_D1`, `cross_D2`, `cross_D3`, `cross_A1`, `cross_A2` · the same law in another form: `cross_H`, `cross_T0`, `cross_c1`, `cross_c2`, `cross_s` · with an exponential in 1/T: `cross_B`, `cross_Tb`, `cross_beta` |
 | p-v-T, two-domain Tait | `b1m` … `b4m`, `b1s` … `b4s`, `b5`, `b6`, and `b7` … `b9` for a semi-crystalline plastic |
 | Heat | `k` and `cp`, as one value, as `k_melt` and `k_solid`, or over the temperature in `table` |
-| Solid, one of | relaxation: the block `glass` with `G_Pa` and `tau_s`, and `WLF_Tr`, `WLF_C1`, `WLF_C2`, `WLF_C3` · elastic: `E` and `nu`, or `G_solid`. Without either, warpage is not calculated |
+| Solid, one of | relaxation: the block `glass` with `G_Pa` and `tau_s`, and `WLF_Tr`, `WLF_C1`, `WLF_C2`, `WLF_C3`; with `ageing_T1` and `ageing_T10` also how the cold glass relaxes with its age (the temperatures at which its relaxation time is its age, and ten times its age; `ageing_least`, 0.01 if not given, is the smallest ratio of age to relaxation time). Without these two, residual stress comes out too high · elastic: `E` and `nu`, or `G_solid`. Without either, warpage is not calculated |
 | Crystallisation (optional) | the block `crystallisation`: `growth: mandelkern`, `hoffman-lauritzen` (Schneider's equations with nuclei) or `rate` (Nakamura's rule), latent heat, and how crystals thicken the melt. See `hdpe_m80064.yaml` |
 | Fibres (optional) | the block `fibres`: `aspect` (length / diameter), `interaction` (C_I) and `slow` (κ, 1 if not given) for their orientation; `share_by_volume`, or `share_by_weight` and the `density` of the fibre; `E`, `nu`, `alpha` of the fibre and `E_plastic`, `nu_plastic` of the plastic without fibres, for shrinkage and warpage. All other data of the file must be those of the filled plastic |
 
-`ps_678e.yaml` (amorphous, with relaxation) and `hdpe_m80064.yaml` (semi-crystalline) in `src/moldsolve/data/` are complete examples. Optional entries: `caution` (a text that every run repeats in its remarks) and `processed` (settings of published experiments, each with its source).
+`ps_678e.yaml` and `pc_cd2000.yaml` (amorphous, with relaxation) and `hdpe_m80064.yaml` (semi-crystalline) in `src/moldsolve/data/` are complete examples. Optional entries: `caution` (a text that every run repeats in its remarks) and `processed` (settings of published experiments, each with its source).
 
 ## Resolution
 

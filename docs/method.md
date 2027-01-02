@@ -59,7 +59,11 @@ Near the cavity the steel has cells as small as the part. Further away, and away
 
 There is no "no-flow temperature" and no made-up viscosity of the solid, if the material file has data for it. Only for the sake of the equation solver, the viscosity has an upper limit in packing: 10⁸ Pa s, and 3·10⁸ Pa s on the edges of cells that touch melt. Between 10⁸ and 3·10⁹ Pa s the second limit changed the mass in the fan rotor by 10⁻⁷.
 
-**With relaxation data** the deviatoric stress has a memory: every Maxwell mode relaxes with `tau_i a(T, p)`. Hot, the modes vanish within a time step and the viscosity rules; cold, nothing relaxes and the material is elastic. Give only the modes of the glass: a measured spectrum often continues into the melt, whose viscosity is already in the viscosity law, and the program refuses a spectrum that would count it twice. A cell counts as solid from the transition of the p-v-T data or from the temperature where stress lasts longer than 0.1 s, whichever comes first on cooling.
+**With relaxation data** the deviatoric stress has a memory: every Maxwell mode relaxes with `tau_i a(T, p)`. Hot, the modes vanish within a time step and the viscosity rules; cold, they last, apart from what the next paragraph describes. Give only the modes of the glass: a measured spectrum often continues into the melt, whose viscosity is already in the viscosity law, and the program refuses a spectrum that would count it twice. A cell counts as solid from the transition of the p-v-T data or from the temperature where stress lasts longer than 0.1 s, whichever comes first on cooling.
+
+**Below the transition** a glass does not stop relaxing. It relaxes at a speed set by its age: at the age t, it needs the time t / Z(T). This is Struik's law of physical ageing. Z comes from his measurements: 1 at `ageing_T1`, 0.1 at `ageing_T10`, in between and beyond on a logarithmic scale, and not below `ageing_least` (0.01) in the cold (entries of the material file; [Struik 1977](https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e)). A cell is born when it sets; from then on its reduced time advances by the larger of `dt / a(T, p)` and `beat · Z(T) · ln((age + dt)/age)`. `beat` is not free: it is the time at which the spectrum of the material fits Struik's universal curve `exp(-(t/t0)^(1/3))` best. Stress made in the first seconds therefore loses a good part within minutes, and then ever less per decade of time. Without the two entries the glass is elastic once it is cold; the run says that its residual stress is then too high.
+
+**After ejection** the part cools in still air (10 W/m²K, the whole wall at one temperature) and is stored at room temperature, for `stored_h` hours in all. Its stress goes on relaxing, and the strain it takes up at ejection relaxes as well. The change in *volume* of a glass is not calculated. There are two of about the same size that oppose each other: fast cooling leaves the glass less dense than the slowly measured p-v-T data say, and storage makes it denser again (0.05 % along the flow within two days for the polystyrene plate of the comparison). The program has neither.
 
 **With an elastic modulus only** the plastic is elastic from the moment it sets. Stress that would relax just below that temperature stays in, so the residual stress is an upper estimate; the run says so.
 
@@ -85,7 +89,7 @@ Viscosity, p-v-T data and conductivity must be those of the plastic with its fib
 
 ## Release
 
-The part is freed from the mould and cooled to room temperature in one linear-elastic step. Bricks with assumed shear strain and enhanced normal strain (no locking in bending), solved by conjugate gradients with geometric multigrid.
+The part is freed from the mould and cooled to room temperature in one linear-elastic step. With ageing data the stiffness of every cell is what relaxation has left of it at the end of the storage. Bricks with assumed shear strain and enhanced normal strain (no locking in bending), solved by conjugate gradients with geometric multigrid.
 
 ## Checks built in
 
@@ -97,4 +101,4 @@ The part is freed from the mould and cooled to room temperature in one linear-el
 
 ## What is not modelled
 
-The effect of fibres on the flow and on heat conduction, long fibres, two-component parts, the uneven filling of branched runners through shear heating (see [Runners](#runners)), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. The coolant does not warm up along its channel, and bends do not change its film coefficient. Ageing after ejection, by which amorphous plastics go on shrinking and lose stress, is not calculated.
+The effect of fibres on the flow and on heat conduction, long fibres, two-component parts, the uneven filling of branched runners through shear heating (see [Runners](#runners)), trapped air and venting (air traps are found, but the air has no pressure), flow-induced crystallisation and orientation, birefringence, inertia, gravity and jetting, slip at the wall, demoulding forces. The mould is rigid apart from an optional opening in proportion to the pressure. The coolant does not warm up along its channel, and bends do not change its film coefficient. The change of volume of a glass with its rate of cooling and its age is not calculated, nor creep under a load in use.

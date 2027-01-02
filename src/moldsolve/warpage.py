@@ -46,16 +46,19 @@ def slopes(part, a, ijk, sym):
 
 def release(part, g: Spacing, packed, eos, glass, T_room, *, give=0.0, how="warp", metal=None, **kw) -> Warpage:
     """Ejection and cooling to T_room of a part packed with a glass (pack3d.pack): one elastic step from the stress and the mass of every voxel.
-    The part must be cold at ejection, because nothing relaxes any more here. Voxels keep their deviatoric stress; how much they shrink follows
+    The part must be cold at ejection: with packed.modulus (Packing.run with store) stress relaxes afterwards as well, otherwise nothing does. Voxels keep their deviatoric stress; how much they shrink follows
     from the volume that their mass has without pressure at T_room, with the crystals they have at ejection. Displacements count from the cavity, so what the part had already come off the wall is included.
     how: "warp" solves with moldsolve.core.elastic, "jax-fem" with the same elements in JAX-FEM. metal: insert.Metal, inserts that stay in the part and hold on to it; the answer is for the plastic only."""
     K, G = 1.0 / float(eos.compressibility(0.0, T_room)), sum(glass.G)
+    if getattr(packed, "modulus", None) is not None:            # the strain comes at ejection, and its stress relaxes during storage like that from the mould. In steps of 1 %: one stiffness for many cells
+        G = np.where(part, np.exp(np.round(np.log(np.maximum(packed.modulus, 1e-3 * G) / G) / 0.01) * 0.01), 1.0) * G
     slack = np.zeros((*part.shape, 3, 3)) if packed.slack is None else packed.slack
     gone = np.trace(slack, axis1=-2, axis2=-1)
     v = float(eos.v(0.0, T_room)) if packed.crystallised is None else np.asarray(eos.v_partly(0.0, T_room, packed.crystallised), float)
     solid_volume = packed.mass / g.vol * v / ((1.0 - packed.void) * (1.0 + give * np.maximum(packed.p, 0.0)) * (1.0 - gone))
     shrink = np.where(part, np.cbrt(np.where(part, solid_volume, 1.0)) - 1.0, 0.0)
-    stress = packed.stress + (K - 2 * G / 3) * gone[..., None, None] * np.eye(3) + 2 * G * slack
+    each = np.asarray(G)[..., None, None]
+    stress = packed.stress + (K - 2 * each / 3) * gone[..., None, None] * np.eye(3) + 2 * each * slack
     if how == "warp":
         from .core.elastic import warp as solver
     else:

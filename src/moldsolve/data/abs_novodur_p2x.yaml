@@ -32,6 +32,10 @@ params:
   cp_glass: {value: 1785.0, unit: J/kg/K, source: "10.1002/pen.10585", locator: "p. 1895", note: "below Tg; the same value as for PS"}
   # --- against the mould ---
   friction_steel: {value: 0.4, unit: "-", source: "10.3390/jmmp10020045", locator: "section 1, text", note: "middle of the range 0.3 to 0.5 that is given there as typical for ABS on steel; not measured on this grade"}
+  # --- relaxation below the transition, slower the older the glass is (viscoelastic.Ageing). Values of SAN, the glass in ABS ---
+  ageing_T1:    {value: 355.15, unit: K, source: "Struik 1977 PhD, TU Delft, https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e", locator: "Table 5 p.144", note: "82 C, for SAN: relaxation time = age"}
+  ageing_T10:   {value: 332.15, unit: K, source: "Struik 1977 PhD, TU Delft, https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e", locator: "Table 5 p.144", note: "59 C, for SAN: relaxation time = 10 times the age"}
+  ageing_least: {value: 0.01,   unit: "-", source: "Struik 1977 PhD, TU Delft, https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e", locator: "section 4.10 p.43", note: "age / relaxation time at low temperature, for all glasses"}
   # --- time-temperature shift of the glassy spectrum, eq B.9-B.10 ---
   WLF_C1: {value: 14.22,  unit: "-",  source: "10.1002/pen.10585", locator: "Table 5", note: "base 10. Eq B.9 is printed without the minus sign"}
   WLF_C2: {value: 47.01,  unit: K,    source: "10.1002/pen.10585", locator: "Table 5", note: ""}

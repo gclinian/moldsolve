@@ -60,9 +60,9 @@ class Memory(NamedTuple):
     edge: tuple
 
 
-def _relax(glass, M: Memory, T, p, dt, cavity, active, g):
+def _relax(glass, M: Memory, T, p, dt, age, cavity, active, g):
     """What a step leaves of the old stress, and the viscosities with which the new strain adds to it."""
-    left, eta = glass.step(T, p, dt)
+    left, eta = glass.step(T, p, dt, age)
     e = jnp.where(active, eta, 0.0)
     mean = jax.vmap(lambda a: edge_mean(a, cavity, g))(e)
     # The stiffer a cell, the more of the edge stress it carries, so its relaxation counts for more.
@@ -113,7 +113,7 @@ def _outflow(vel: Vel, a, g: Spacing):
 
 
 @partial(jax.jit, static_argnames=("g", "eos", "viscosity", "newton", "tol", "maxiter", "glass", "give"))
-def _step(cavity, m, T, p, vel, eta, solid, eta_solid, held, p_held, dt, T_in, T_wall, h_wall, k, cp, M, void, slack, thin, g, eos, viscosity, newton, tol, maxiter, glass, give):
+def _step(cavity, m, T, p, vel, eta, solid, age, eta_solid, held, p_held, dt, T_in, T_wall, h_wall, k, cp, M, void, slack, thin, g, eos, viscosity, newton, tol, maxiter, glass, give):
     V = g.vol
 
     def density(p, T, slack):
@@ -125,7 +125,7 @@ def _step(cavity, m, T, p, vel, eta, solid, eta_solid, held, p_held, dt, T_in, T
     T = conduct(cavity, cavity, T, dt, T_wall, h_wall, k, rho * cp, g)
     p_old, krylov = p, 0
     if glass is not None:
-        M, stiff, stiff_edge = _relax(glass, M, T, p, dt, cavity, active, g)
+        M, stiff, stiff_edge = _relax(glass, M, T, p, dt, age, cavity, active, g)
         opening = lambda p: give * (jnp.maximum(p, 0.0) - jnp.maximum(p_old, 0.0)) / dt
         can = active & solid
         # By how much thin : stress falls per rate of contraction: 4/3 of the stiffness in a wall, 1/3 in a rod. Nothing in a block, where a small number has to stand in; it leaves about 0.01 MPa.
@@ -246,7 +246,7 @@ def pack(cavity, gate, f, T, p, g: Spacing, viscosity: Callable, eos, hold: Call
         while step_dt > dt0 and jump(step_dt):              # walk up to a sudden change of the gate pressure, then restart with small steps
             step_dt = dt = max(0.5 * step_dt, dt0)
         target = hold(t + step_dt)
-        m, T, p, vel, eta, M, slack, injected, info = _step(cavity, m, T, p, vel, eta, jnp.asarray(solid), eta_solid, gate & ~jnp.asarray(solid) & (target is not None), float(target or 0.0), step_dt,
+        m, T, p, vel, eta, M, slack, injected, info = _step(cavity, m, T, p, vel, eta, jnp.asarray(solid), jnp.asarray(np.where(solid, t - t_freeze, np.inf)), eta_solid, gate & ~jnp.asarray(solid) & (target is not None), float(target or 0.0), step_dt,
                                                   T_melt, wall_temperature(T_wall, t + step_dt), h_wall, k, cp(T) if callable(cp) else cp, M, jnp.asarray(void), slack, thin, g, eos, viscosity, newton if step else 10, tol, maxiter, glass, give)
         t, total, step = t + step_dt, total + float(injected), step + 1
         dt = min(dt * growth, dt_max)

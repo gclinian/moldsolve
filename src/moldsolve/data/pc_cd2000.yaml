@@ -1,0 +1,49 @@
+# Polycarbonate for optical discs: Makrolon CD 2000 (Bayer). All rows from L.F.A. Douven, Towards the computation of properties of injection moulded products, PhD thesis, TU Eindhoven 1991,
+# 10.6100/IR355198 (open), chapter 5, unless they say otherwise. The author measured the flow, the relaxation and the heat capacity on this grade; p-v-T data are those of another one, Lexan 101.
+name: PC_Makrolon_CD2000
+synthetic: false
+caution: "the p-v-T data are those of Lexan 101 (GE), with a transition at 150 C; the heat capacity of this grade steps at 139 C. Conductivity from the literature"
+processed:          # conditions in published experiments; not limits, and no advice of the supplier
+  - {melt_C: 300, mould_C: 50, h_wall: 3000, source: "10.6100/IR355198, Table 6.3, case 2: plate 80 x 35 x 2 mm"}
+  - {melt_C: 320, mould_C: [30, 60, 90, 120], source: "10.6100/IR364279, chapter 4.1: plate 80 x 35 x 1.94 mm"}
+params:
+  # --- two-domain Tait, with T - Tg(0) in both branches as for PS 678E (see ps_678e.yaml) ---
+  b1L: {value: 8.68e-4,  unit: m^3/kg,   source: "10.6100/IR355198", locator: "Table 5.8", note: "a0, melt"}
+  b1S: {value: 8.68e-4,  unit: m^3/kg,   source: "10.6100/IR355198", locator: "Table 5.8", note: "a0, glass"}
+  b2L: {value: 5.77e-7,  unit: m^3/kg/K, source: "10.6100/IR355198", locator: "Table 5.8", note: "a1, melt"}
+  b2S: {value: 2.2e-7,   unit: m^3/kg/K, source: "10.6100/IR355198", locator: "Table 5.8", note: "a1, glass"}
+  B0L: {value: 3.161e8,  unit: Pa,       source: "10.6100/IR355198", locator: "Table 5.8", note: "melt; B = B0 exp(-B1 T) with T in Celsius"}
+  B0S: {value: 3.954e8,  unit: Pa,       source: "10.6100/IR355198", locator: "Table 5.8", note: "glass"}
+  B1L: {value: 4.078e-3, unit: 1/K,      source: "10.6100/IR355198", locator: "Table 5.8", note: "melt"}
+  B1S: {value: 2.609e-3, unit: 1/K,      source: "10.6100/IR355198", locator: "Table 5.8", note: "glass"}
+  b5:  {value: 423.4,    unit: K,        source: "10.6100/IR355198", locator: "Table 5.8", note: "Tg(0) of Lexan 101, slow cooling"}
+  b6:  {value: 5.2e-7,   unit: K/Pa,     source: "10.6100/IR355198", locator: "Table 5.8", note: "s"}
+  C_tait: {value: 0.0894, unit: "-",     source: "10.6100/IR355198", locator: "eq 2.99", note: ""}
+  # --- viscosity: the linear modes of the melt (Table 5.4, Wagner) as a flow curve by the rule of Cox and Merz, which the author compares with a rotational rheometer in Fig. 5.16; fitted here
+  # with a Cross law from 1 to 3e5 1/s within 7 % (3 % rms). Its shift with temperature is the printed WLF law (Table 5.2: 3.05, 134.72 K at 511 K), rewritten for the transition temperature ---
+  cross_n:   {value: 0.160,   unit: "-",  source: "10.6100/IR355198", locator: "fitted to Table 5.4", note: ""}
+  cross_tau: {value: 5.356e5, unit: Pa,   source: "10.6100/IR355198", locator: "fitted to Table 5.4", note: ""}
+  cross_D1:  {value: 2.963e8, unit: Pa*s, source: "10.6100/IR355198", locator: "Tables 5.2 and 5.4", note: "633 Pa s at 511 K"}
+  cross_D2:  {value: 423.4,   unit: K,    source: "10.6100/IR355198", locator: "Table 5.8", note: "reference temperature of the rewritten law"}
+  cross_D3:  {value: 5.2e-7,  unit: K/Pa, source: "10.6100/IR355198", locator: "Table 5.8", note: "the pressure shifts the viscosity as it shifts the transition (section 2.2.5)"}
+  cross_A1:  {value: 20.08,   unit: "-",  source: "10.6100/IR355198", locator: "Table 5.2", note: ""}
+  cross_A2:  {value: 47.12,   unit: K,    source: "10.6100/IR355198", locator: "Table 5.2", note: "without the pressure term"}
+  # --- thermal; heat capacity in the table below ---
+  k:       {value: 0.27,   unit: W/m/K,  source: "10.6100/IR355198", locator: "section 5.4", note: "the author took it from the VDMA"}
+  # --- against the mould ---
+  friction_steel: {value: 0.50, unit: "-", source: "10.3390/jmmp10020045", locator: "Table 4", note: "static, mould steel H13; mean of the measurements on a PC, 0.41 to 0.65"}
+  # --- relaxation below the transition, slower the older the glass is (viscoelastic.Ageing) ---
+  ageing_T1:    {value: 403.15, unit: K, source: "Struik 1977 PhD, TU Delft, https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e", locator: "Table 5 p.144", note: "130 C, for PC: relaxation time = age"}
+  ageing_T10:   {value: 385.15, unit: K, source: "Struik 1977 PhD, TU Delft, https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e", locator: "Table 5 p.144", note: "112 C, for PC: relaxation time = 10 times the age"}
+  ageing_least: {value: 0.01,   unit: "-", source: "Struik 1977 PhD, TU Delft, https://resolver.tudelft.nl/uuid:941d2af6-903a-4260-9953-2efb4cb38d2e", locator: "section 4.10 p.43", note: "age / relaxation time at low temperature, for all glasses"}
+  # --- time-temperature shift of the glassy spectrum ---
+  WLF_C1: {value: 11.19,  unit: "-",  source: "10.6100/IR355198", locator: "Table 5.2", note: "base 10; the law of the melt, rewritten for WLF_Tr. The same is done for PS in 10.1002/pen.10585"}
+  WLF_C2: {value: 36.72,  unit: K,    source: "10.6100/IR355198", locator: "Table 5.2", note: ""}
+  WLF_C3: {value: 0.6015, unit: 1/K,  source: "10.6100/IR355198", locator: "eq 5.18", note: "natural exponent, for the glass"}
+  WLF_Tr: {value: 413.0,  unit: K,    source: "10.6100/IR355198", locator: "section 5.3.4", note: ""}
+glass:              # relaxation spectrum of the glass at WLF_Tr, Table 5.7
+  tau_s: [1.906e-7, 3.417e-6, 6.125e-5, 1.098e-3, 1.968e-2, 3.528e-1, 6.323]
+  G_Pa:  [1.646e7, 1.247e7, 2.0e7, 4.833e7, 1.185e8, 3.076e8, 1.612e8]
+table:
+  T_C: [20, 60, 100, 120, 130, 135, 139, 145, 150, 160, 180, 220, 260, 300, 320]
+  cp: {values: [1319, 1407, 1495, 1539, 1567, 1614, 1704, 1815, 1842, 1866, 1911, 1999, 2087, 2175, 2219], unit: J/kg/K, source: "10.6100/IR355198", locator: "eq 5.19 with Table 5.9, measured by DSC; the points are calculated here"}

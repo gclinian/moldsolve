@@ -18,6 +18,23 @@ def phi(x):
     return xp.where(small, 1.0 - x / 2 + x * x / 6, -xp.expm1(-xs) / xs)
 
 
+class Ageing(NamedTuple):
+    """Relaxation of a glass far below its transition, where it gets slower in proportion to the age of the glass (Struik, Physical Aging in Amorphous Polymers and Other Materials, 1977).
+    Z, the age divided by the relaxation time, depends on the temperature only. The shape of the relaxation is that of the spectrum, which Struik finds to be exp(-u^(1/3)) for all glasses."""
+
+    T_one: float        # K, where Z = 1
+    decade: float       # K, over which Z falls to a tenth
+    least: float        # of Z, at low temperature
+    beat: float         # s at Tr, time in which the spectrum relaxes as much as exp(-u^(1/3)) does by u = 1
+
+    def Z(self, T):
+        xp = numpy_for(T)
+        return xp.maximum(self.least, 10.0 ** ((T - self.T_one) / self.decade))
+
+
+YOUNG = 0.1     # s, age of the glass when it sets: what holds its stress for this long counts as solid (Glass.T_set)
+
+
 class Glass(NamedTuple):
     """Relaxation of the deviatoric stress near and below the glass transition: Maxwell modes and one time-temperature shift.
     WLF above Tr, ln a = -C3 (T - Tr) below. Pressure moves the whole curve by s kelvin per pascal, like the glass transition."""
@@ -29,6 +46,7 @@ class Glass(NamedTuple):
     C2: float
     C3: float           # 1/K, natural exponent
     s: float = 0.0
+    ageing: Ageing | None = None
 
     def log_a(self, T, p=0.0):
         """Natural logarithm of the shift factor."""
@@ -46,11 +64,17 @@ class Glass(NamedTuple):
         d = need * self.C2 / (self.C1 - need) if need > 0 else (need * LN10 / self.C3 if self.C3 > 0 else -xp.inf)
         return self.Tr + d + self.s * xp.maximum(p, 0.0)
 
-    def step(self, T, p, dt):
+    def clock(self, T, p, dt, age=None):
+        """s at Tr that count for a time step dt: by the shift with temperature, or by ageing if that is faster. age: s since the glass has set, inf where it has not."""
+        xp = numpy_for(T, p, dt)
+        t = xp.exp(xp.log(dt) - self.log_a(T, p))
+        return t if self.ageing is None or age is None else xp.maximum(t, self.ageing.beat * self.ageing.Z(xp.minimum(T, self.ageing.T_one + 2 * self.ageing.decade)) * xp.log1p(dt / (age + YOUNG)))
+
+    def step(self, T, p, dt, age=None):
         """For one time step, per mode: the part of the stress that is left, and the effective viscosity (stress = left * old + 2 eta * rate).
         Exact for a constant rate: eta is G tau for a mode that relaxes within the step, and G dt for one that does not relax at all."""
         xp, shape = numpy_for(T, p, dt), (-1,) + (1,) * np.ndim(T)
-        x = xp.exp(xp.log(dt) - self.log_a(T, p)) / xp.reshape(xp.asarray(self.tau), shape)
+        x = self.clock(T, p, dt, age) / xp.reshape(xp.asarray(self.tau), shape)
         return xp.exp(-x), xp.reshape(xp.asarray(self.G), shape) * dt * phi(x)
 
 
@@ -90,7 +114,29 @@ def solid_from_yaml(doc: dict):
 
 def glass_from_yaml(doc: dict) -> Glass:
     v = lambda k: float(doc["params"][k]["value"])
-    return Glass(tuple(float(x) for x in doc["glass"]["G_Pa"]), tuple(float(x) for x in doc["glass"]["tau_s"]), v("WLF_Tr"), v("WLF_C1"), v("WLF_C2"), v("WLF_C3"), v("b6"))
+    G, tau = (tuple(float(x) for x in doc["glass"][k]) for k in ("G_Pa", "tau_s"))
+    return Glass(G, tau, v("WLF_Tr"), v("WLF_C1"), v("WLF_C2"), v("WLF_C3"), v("b6"), ageing_from_yaml(doc, G, tau))
+
+
+def ageing_from_yaml(doc: dict, G, tau) -> Ageing | None:
+    """From the temperatures at which the relaxation time of the glass is as long as its age and ten times as long (ageing_T1, ageing_T10), if the material file has them."""
+    from .materials import has, value
+    if not (has(doc, "ageing_T1") and has(doc, "ageing_T10")):
+        return None
+    one, ten = value(doc, "ageing_T1"), value(doc, "ageing_T10")
+    if not one > ten:
+        raise ValueError(f"{doc['name']}: ageing_T1 must be above ageing_T10, the glass relaxes faster when it is warmer")
+    return Ageing(one, one - ten, value(doc, "ageing_least") if has(doc, "ageing_least") else 0.01, beat(G, tau))
+
+
+def beat(G, tau) -> float:
+    """s: the time by which the spectrum has to be shifted to look most like exp(-u^(1/3))."""
+    from scipy.optimize import minimize_scalar
+    G, tau, u = np.asarray(G, float), np.asarray(tau, float), np.logspace(-3, 0.5, 60)
+    miss = lambda q: np.sum((np.exp(-np.exp(q) * u[:, None] / tau) @ G / G.sum() - np.exp(-np.cbrt(u))) ** 2)
+    start = np.linspace(np.log(tau.min()), np.log(tau.max()) + 5, 60)
+    i = int(np.argmin([miss(q) for q in start]))
+    return float(np.exp(minimize_scalar(miss, bounds=(start[max(i - 1, 0)], start[min(i + 1, 59)]), method="bounded").x))
 
 
 def kww_prony(beta: float, n: int = 24, lo: float = -7.0, hi: float = 2.0) -> tuple[np.ndarray, np.ndarray]:

@@ -37,15 +37,17 @@ Not yet. It covers the steps above for parts of plastic, also with short fibres 
 | Exact solutions and independent calculations | flow, filling, packing, heat, crystallisation, relaxation, bending: see `tests/` |
 | Cavity pressure, polystyrene plate and ABS strip | 1 to 3 MPa rms at peaks of 43 to 47 MPa. Two inputs (plate) and three (strip) are not used as the paper prints them |
 | Cavity pressure, polyethylene plate with crystallisation | 4 to 5 MPa rms at peaks of 57 and 59 MPa |
-| Shrinkage, polystyrene plate, 11 conditions | error 0.05 (along the flow) and 0.06 (across) percentage points rms, measured 0.27 to 0.68 % with an error of up to 0.05. It falls with the packing pressure as much as measured |
+| Cavity pressure, polycarbonate plate | 6 MPa rms at a peak above 40 MPa: the pressure falls half a second too early |
+| Shrinkage, polystyrene plate, 11 conditions | error 0.07 percentage points rms, measured 0.27 to 0.68 % with an error of up to 0.05. It falls with the packing pressure as much as measured |
 | Orientation of glass fibres, disk | 0.09 to 0.15 rms along the flow, where two measured disks differ by 0.05 to 0.11. Parameters from a rheometer |
-| Residual stress | right shape, but too large: the peak is 1.3 to 1.4 times (ABS) and 2.4 times (polystyrene) the measured one, the tension in the core about 3 times. An independent one-dimensional model gives the same. Part of this may be relaxation during the measurement, which is not proven |
+| Residual stress, three plates | largest compression 0.9 (ABS), 1.1 (polycarbonate) and 1.6 times (polystyrene) the measured one; tension in the middle of the wall 2.1 to 2.5 times. The papers' own calculations: 1.6 to 3.8 times and 2.1 to 3.2 times |
+| Residual stress, polycarbonate disc dipped in water | error as large as the difference between two ways of measuring |
 | Warpage of a real part, shrinkage with fibres, metal inserts | not compared with any measurement |
 | Commercial software | not compared, neither accuracy nor speed |
 
 Nothing was fitted to these measurements, but they were not blind predictions either; [the comparison](docs/validation.md) lists what was chosen after seeing the data.
 
-**Missing**: two-component parts, the uneven filling of moulds with many cavities through shear heating in the runners, venting, jetting, birefringence. There is no large material database: three plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
+**Missing**: two-component parts, the uneven filling of moulds with many cavities through shear heating in the runners, venting, jetting, birefringence. There is no large material database: four plastics are complete, others need data from you. Curved and inclined walls are staircases. The full list is in [Method](docs/method.md#what-is-not-modelled).
 
 ## Install
 

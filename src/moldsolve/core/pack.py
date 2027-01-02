@@ -27,6 +27,7 @@ from typing import Any, Callable
 import numpy as np
 import warp as wp
 
+from ..viscoelastic import YOUNG
 from . import grid as gridmod
 from . import pvt
 from .crystal import Kinetics, capacity, on_edges, thicker
@@ -45,6 +46,7 @@ SOFT = 1e-6             # 1/Pa, compressibility below zero pressure: 1 % of miss
 PULL = 1e5              # Pa, tension across the wall at which a solid comes off it: one atmosphere (see moldsolve.reference.pack3d)
 FIRM = 3.0              # times `cap`: largest viscosity on an edge next to melt. 3e8 Pa s under 1 MPa is a shear of 0.003 per second. More than that only spoils the single precision of the preconditioner
 MAX_JUMP = 1e7          # Pa, largest change of the gate pressure in one step, unless the step is already dt0
+AIR = 10.0              # W/m2K, from a part to still air around it, by convection and radiation
 LN10 = math.log(10.0)
 
 
@@ -60,6 +62,11 @@ class Solid:
     C2: F
     C3: F
     s: F
+    ages: int               # 1: the glass relaxes below its transition as well, more slowly the older it is (viscoelastic.Ageing)
+    T_one: F
+    decade: F
+    least: F
+    beat: F
     T_set: D                # K, at zero pressure; stress lasts below it
     thick: F                # Pa s
     cap: F                  # Pa s, largest viscosity of the melt law in parallel to the modes
@@ -153,9 +160,23 @@ def phi(x: F) -> F:
     return (F(1.0) - wp.exp(-x)) / x
 
 
+@wp.func
+def clock(s: Solid, T: F, p: F, dt: F, age: F) -> F:
+    """s at Tr that count for a time step, as Glass.clock. age: s, negative where the plastic has not set."""
+    d = T - s.Tr - s.s * p
+    la = wp.min(-s.C3 * d, F(LN10 * 80.0))
+    if d > F(0.0):
+        la = -F(LN10) * s.C1 * d / (s.C2 + d)
+    r = wp.exp(wp.log(dt) - la)
+    if s.ages != 0 and age >= F(0.0):
+        Z = wp.max(s.least, wp.exp(F(LN10) * wp.min((T - s.T_one) / s.decade, F(2.0))))
+        r = wp.max(r, s.beat * Z * wp.log(F(1.0) + dt / (age + F(YOUNG))))
+    return r
+
+
 @wp.kernel(enable_backward=False)
-def relax(o: int, n: int, st: AB, s: Solid, T: AF, x: AV, par: AD, left: AF, eg: AF, N: AV3, es: AF, Ns: AV3):
-    """For every mode the part of the stress that a step leaves, and the viscosity with which new strain adds to it."""
+def relax(o: int, n: int, st: AB, s: Solid, T: AF, x: AV, par: AD, tf: AF, left: AF, eg: AF, N: AV3, es: AF, Ns: AV3):
+    """For every mode the part of the stress that a step leaves, and the viscosity with which new strain adds to it. tf: when the cell has set."""
     c = o + wp.tid()
     on = has(st[c], FULL)
     dt = F(par[0])
@@ -167,11 +188,10 @@ def relax(o: int, n: int, st: AB, s: Solid, T: AF, x: AV, par: AD, left: AF, eg:
         eg[c] = tot
         N[c] = V3()
     else:
-        d = T[c] - s.Tr - s.s * F(wp.max(x[c][3], D(0.0)))
-        la = wp.min(-s.C3 * d, F(LN10 * 80.0))
-        if d > F(0.0):
-            la = -F(LN10) * s.C1 * d / (s.C2 + d)
-        r = wp.exp(wp.log(dt) - la)
+        age = F(-1.0)
+        if has(st[c], SOLID):
+            age = F(wp.max(par[2] - par[0] - D(tf[c]), D(0.0)))
+        r = clock(s, T[c], F(wp.max(x[c][3], D(0.0))), dt, age)
         if s.rigid != 0:
             r = F(0.0)
             on = on and has(st[c], SOLID)
@@ -827,6 +847,44 @@ def cell_stress(o: int, n: int, modes: int, g: Grid, N: AV3, S: AV3, K0: AV3, E0
     out_s[c] = b
 
 
+@wp.kernel(enable_backward=False)
+def rest(o: int, n: int, s: Solid, T: AF, tf: AF, end: F, seconds: F, room: F, mean: F, even: F, cool: F, steps: int, spent: AF):
+    """s at Tr that count for what the free part goes through after ejection at the time `end`: its temperature evens out within `even` seconds, and falls to that of the room within `cool` seconds."""
+    c = o + wp.tid()
+    young, r, t = wp.max(end - tf[c], F(0.0)), F(0.0), F(0.0)
+    if not (tf[c] >= F(0.0)):                                   # it sets outside the mould
+        young = F(0.0)
+    grow = wp.exp(wp.log(seconds / F(0.1) + F(1.0)) / F(steps))
+    for _ in range(steps):
+        t2 = (t + F(0.1)) * grow - F(0.1)
+        m = F(0.5) * (t + t2)
+        r += clock(s, room + (T[c] - mean) * wp.exp(-m / even) + (mean - room) * wp.exp(-m / cool), F(0.0), t2 - t, young + t)
+        t = t2
+    spent[c] = r
+
+
+@wp.kernel(enable_backward=False)
+def rested(o: int, n: int, g: Grid, st: AB, s: Solid, spent: AF, N: AV3, S: AV3, modulus: AF):
+    """What is left of the stress after that, and of the shear modulus for a strain that came at ejection."""
+    c = o + wp.tid()
+    G = F(0.0)
+    for i in range(s.modes):
+        k = i * n
+        G += s.G[i] * wp.exp(-spent[c] / s.tau[i])
+        N[c + k] = N[c + k] * wp.exp(-spent[c] / s.tau[i])
+        t = V3(S[c + k])
+        for j in range(3):
+            q = four(g, c, wp.max(j - 1, 0), wp.min(j + 1, 2))
+            a, b = F(0.0), F(0.0)
+            for l in range(4):
+                if has(st[q[l]], FULL):
+                    a += wp.exp(-spent[q[l]] / s.tau[i])
+                    b += F(1.0)
+            t[j] = t[j] * a / wp.max(b, F(1.0))
+        S[c + k] = t
+    modulus[c] = G
+
+
 def check_modes(glass, fill):
     """The modes of the glass must not contain the melt: what belongs there is already in the viscosity law."""
     T = fill.T_melt
@@ -862,6 +920,7 @@ class Packing:
         check_volume(eos, fill.crystals)
         cp = fill.cp if fill.crystals else cp
         e = self.eos = pvt.make(dev, eos, cp)
+        self.cp = cp
         self.low = float(np.min(cp(np.arange(200.0, 802.0))) / cp(np.array([fill.T_melt]))[0]) if callable(cp) else 1.0
         s = self.solid = Solid()
         s.on, s.modes, s.thick, s.cap, s.give = int(glass is not None), 1, eta_solid, cap_solid, give
@@ -876,6 +935,8 @@ class Packing:
             check_modes(glass, fill)
             s.modes, s.G, s.tau = len(glass.G), dev.array(np.asarray(glass.G, np.float32), F), dev.array(np.asarray(glass.tau, np.float32), F)
             s.Tr, s.C1, s.C2, s.C3, s.s, s.T_set = glass.Tr, glass.C1, glass.C2, glass.C3, glass.s, float(glass.T_set(0.0))
+            if glass.ageing:
+                s.ages, (s.T_one, s.decade, s.least, s.beat) = 1, glass.ageing
         modes = s.modes
         self.H, self.Ht, self.E = fill.H, z(n, V3), fill.E
         fl = self.flow = Flow(dev, num, fill.levels, fill.flow.h, compressible=True, H=self.Ht)
@@ -921,7 +982,7 @@ class Packing:
 
         def old():
             """After conduction: relaxation, and the solid at rest."""
-            run(relax, n, [n, st, s, self.T, fl.x, self.par], [self.left, self.eg, self.N, self.es, self.Ns])
+            run(relax, n, [n, st, s, self.T, fl.x, self.par, self.tf], [self.left, self.eg, self.N, self.es, self.Ns])
             run(relax_edges, n, [n, modes, g, st, self.left, self.eg, self.es], [self.S, self.K, self.Ks, self.Ss])
             if glass is not None:
                 run(stop_solid, n, [g, st], [fl.x])
@@ -969,10 +1030,11 @@ class Packing:
         self.zero = z(n, F)
         self.conduction = Conduction(fl, w, self.gain, self.rc, self.T, self.zero, PART, cp, fill.crystals)
 
-    def run(self, hold: Callable, *, t_end, T_wall: Any = None, gate=None, dt0=1e-3, dt_max=0.1, growth=1.15, late=3.0, newton=3, tol=1e-4, drop=0.01, most=0.03, maxiter=200, progress=None, stop_when_solid=None, probes=(), valves=None):
+    def run(self, hold: Callable, *, t_end, T_wall: Any = None, gate=None, dt0=1e-3, dt_max=0.1, growth=1.15, late=3.0, newton=3, tol=1e-4, drop=0.01, most=0.03, maxiter=200, progress=None, stop_when_solid=None, probes=(), valves=None, store=None):
         """hold(t): pressure at the gate in Pa, t seconds after switch-over, or None once it is shut. gate: the cells it acts on (by number), or a function of t for valves. T_wall: as in Filling, but a function of this t.
         With runners (fill.feed) hold is the pressure at the nozzle, and valves(t) says for every gate whether it is open; gate does not count.
-        drop, most: a flow solve lowers its first residual by the factor `drop`, and below `most`. late: once everything is solid, steps may be this many times longer than dt_max. Ends at t_end, or without a glass when everything is solid. probes: masks over the box; what a pressure sensor in a wall normal to z would show there is recorded at every step."""
+        drop, most: a flow solve lowers its first residual by the factor `drop`, and below `most`. late: once everything is solid, steps may be this many times longer than dt_max. Ends at t_end, or without a glass when everything is solid. probes: masks over the box; what a pressure sensor in a wall normal to z would show there is recorded at every step.
+        store: (seconds, room temperature in K) between ejection and the use of the part. A glass that ages relaxes meanwhile; the result has the stress that is left and the modulus for the strain at ejection."""
         fill, fl, num, dev, do, glass = self.fill, self.flow, self.num, self.dev, self.do, self.glass
         cav = num.kind == gridmod.CAVITY
         n_cav, vol = int(cav.sum()), fl.vol
@@ -1077,13 +1139,28 @@ class Packing:
                 progress(step, {k: v[-1] for k, v in rows.items()})
             if stop_when_solid and solid == 1.0:
                 break
-        return self._result({k: np.asarray(v) for k, v in rows.items()}, status, np.array(seen) if seen else None)
+        return self._result({k: np.asarray(v) for k, v in rows.items()}, status, np.array(seen) if seen else None, store)
 
-    def _result(self, history, status, probes=None):
+    def _store(self, seconds, room, end):
+        """After ejection: cooling in still air, as one body, and storage. Returns the modulus that is left."""
+        num, n, dev = self.num, self.num.n, self.dev
+        inside = num.kind == gridmod.CAVITY
+        T, m, walls = self.T.numpy()[inside].astype(float), self.m.numpy()[inside], num.walls[inside]
+        mean = float((T * m).sum() / m.sum())
+        half = inside.sum() / sum(((walls >> i) & 1).sum() / self.flow.h[i // 2] for i in range(6))             # volume by surface: half the thickness of a wall
+        store = float(m.mean()) * float(self.cp(np.array([mean]))[0] if callable(self.cp) else self.cp)         # J/m3K
+        spent, modulus = dev.zeros(n, F), dev.zeros(n, F)
+        dev.run(rest, n, [n, self.solid, self.T, self.tf, float(end), float(seconds), float(room), mean, store * half**2 / (math.pi**2 * self.fill.wall.k), store * half / AIR, 200], [spent])
+        dev.run(rested, n, [n, self.flow.g, self.flow.state, self.solid, spent], [self.N, self.S, modulus])
+        return num.unpack(modulus.numpy()).astype(float)
+
+    def _result(self, history, status, probes=None, store=None):
         from ..results import PackResult
         num, n, dev = self.num, self.num.n, self.dev
         up = num.unpack
-        void = stress = slack = drawn = None
+        void = stress = slack = drawn = modulus = None
+        if store and status == "ok" and getattr(self.glass, "ageing", None):
+            modulus = self._store(*store, history["t"][-1])
         if self.glass is not None:
             dev.run(cell_stress, n, [n, self.solid.modes, self.flow.g, self.N, self.S, self.Ks, self.E], [self.No, self.So])
             a, b = up(self.No.numpy()), up(self.So.numpy())
@@ -1097,7 +1174,7 @@ class Packing:
         cav = num.index > 0
         nan = lambda a: np.where(cav, up(a), np.nan)
         return PackResult(up(self.T.numpy()).astype(float), up(self.flow.x.numpy()[:, 3]), up(self.m.numpy()) * self.flow.vol, nan(self.pf.numpy()), nan(self.tf.numpy()), history, status, void, stress, probes, slack, drawn,
-                          1.0 - up(self.solid.melt.numpy()).astype(float) if self.fill.crystals else None)
+                          1.0 - up(self.solid.melt.numpy()).astype(float) if self.fill.crystals else None, modulus)
 
 
 @wp.kernel(enable_backward=False)

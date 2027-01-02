@@ -28,6 +28,7 @@ class PackResult:
     slack: np.ndarray | None = None         # (*grid, 3, 3), how much thinner than its place in the mould the solid has become (glass only)
     drawn: np.ndarray | None = None         # (*grid, 3), contraction of the walls in their plane inside the mould, along x, y and z; part of `slack` (glass only)
     crystallised: np.ndarray | None = None  # share of what can crystallise (only for a plastic with crystallisation kinetics)
+    modulus: np.ndarray | None = None       # Pa, what storage has left of the shear modulus for strain that came at ejection; `stress` is then that after storage
 
 
 def _mirrored(a, g: Spacing, w: int, sign=None):

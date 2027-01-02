@@ -30,23 +30,24 @@ def elastic(eos, glass, T_room):
     return 9 * K * G / (3 * K + G), (3 * K - 2 * G) / (2 * (3 * K + G))
 
 
-def stress(eos, glass, pressure, h, *, T_melt, T_wall, t_eject, k, cp_melt, cp_glass, h_wall=3000.0, T_room=296.0, n=100, dt=0.02, storage=2000.0):
-    """pressure(t): Pa, t seconds after the melt touches the wall. T_wall: K, or (low side, high side) for uneven cooling. storage: s at T_room before the measurement.
+def stress(eos, glass, pressure, h, *, T_melt, T_wall, t_eject, k, cp_melt, cp_glass, h_wall=3000.0, T_room=296.0, n=100, dt=0.02, storage=86400.0, bath=None):
+    """pressure(t): Pa, t seconds after the melt touches the wall. T_wall: K, or (low side, high side) for uneven cooling. storage: s at T_room before the measurement. bath: (heat transfer, s), what the free plate is dipped in first; otherwise still air.
     Returns z / half thickness, the stress in the plane (MPa), the shrinkage (%) and the curvature of the free plate (1/m, positive = hollow on the low side)."""
     half = np.isscalar(T_wall)
     e = h / 2 * np.sin(np.linspace(0, np.pi / 2, n + 1)) if half else h * (1 - np.cos(np.linspace(0, np.pi, n + 1))) / 2
     zc, w = 0.5 * (e[1:] + e[:-1]), np.diff(e)
     z = zc if half else zc - h / 2
     G, tau = np.array(glass.G)[:, None], np.array(glass.tau)[:, None]
+    birth = np.full(n, np.inf)
     T, P, s, t, length, bow = np.full(n, float(T_melt)), np.full(n, pressure(0.0)), np.zeros((len(G), n)), 0.0, 0.0, 0.0
     V = _volume(eos, P, T)
     while t < t_eject + storage - 1e-9:
         inside = t < t_eject - 1e-9
-        step = min(dt, t_eject - t) if inside else min(dt + 0.05 * (t - t_eject), t_eject + storage - t)
+        step = min(dt, t_eject - t) if inside else min(dt + 0.02 * (t - t_eject), t_eject + storage - t)
         # conduction
         c = w * np.where(T > eos.b5, cp_melt, cp_glass) / _volume(eos, np.maximum(P, 0), T) / step
         inner = k / np.diff(zc)
-        film = h_wall if inside else 10.0
+        film = h_wall if inside else bath[0] if bath and t < t_eject + bath[1] else 10.0
         walls = (T_wall if inside else T_room, None) if half else (T_wall if inside else (T_room, T_room))
         hot, cold = (1 / ((e[-1] - zc[-1]) / k + 1 / film), 0.0 if half else 1 / ((zc[0] - e[0]) / k + 1 / film))
         d, r = c.copy(), c * T
@@ -59,7 +60,14 @@ def stress(eos, glass, pressure, h, *, T_melt, T_wall, t_eject, k, cp_melt, cp_g
         t += step
         push = pressure(t) if inside else 0.0
         # stress: xx deviator s = left * old + 2 Ge (de_plane - de_z) / 3, hydrostatic part from the volume, sigma_zz = -push
-        x = np.exp(np.clip(math.log(step) - _log_a(glass, T, P) - np.log(tau), -700, 50))
+        u = np.exp(np.clip(math.log(step) - _log_a(glass, T, P), -700, 50))
+        if glass.ageing:
+            one, decade, least, beat = glass.ageing
+            set_ = T < np.maximum(glass.T_set(np.maximum(P, 0)), eos.b5 + eos.b6 * np.maximum(P, 0))
+            birth = np.where(set_, np.minimum(birth, t - step), np.inf)
+            old_, now = np.where(set_, t - step - birth, 1.0) + 0.1, np.where(set_, t - birth, 1.0) + 0.1                 # age before and after the step
+            u = np.maximum(u, np.where(set_, beat * np.maximum(least, 10 ** np.minimum((T - one) / decade, 2.0)) * np.log(now / old_), 0.0))
+        x = np.clip(u / tau, 0, 1e20)
         left, Ge = np.exp(-x), G * np.where(x < 1e-6, 1 - x / 2, -np.expm1(-x) / np.maximum(x, 1e-300))
         old, stiff = (left * s).sum(0), Ge.sum(0)
         melt = stiff < 1e4                                      # no memory, and flow brings or takes any mass
